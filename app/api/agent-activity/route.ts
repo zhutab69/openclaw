@@ -716,6 +716,176 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
   return allSubagents
 }
 
+/**
+ * 新增函数：检测 agent 自身的直接任务（非通过 spawn 创建的任务）
+ * 扫描最近的 session 文件，查找不是 subagent session 的活动
+ */
+const DIRECT_TASK_WINDOW_MS = 5 * 60 * 1000
+
+async function parseDirectTasks(
+  agentSessionsDir: string,
+  agentId: string
+): Promise<SubagentInfo[]> {
+  const directTasks: SubagentInfo[] = []
+  
+  try {
+    const sessionsIndexPath = path.join(agentSessionsDir, 'sessions.json')
+    let sessionsIndex: SessionsIndex = {}
+    
+    if (existsSync(sessionsIndexPath)) {
+      try {
+        const raw = await fs.readFile(sessionsIndexPath, 'utf8')
+        sessionsIndex = JSON.parse(raw) as SessionsIndex
+      } catch {}
+    }
+    
+    const now = Date.now()
+    const cutoff = now - DIRECT_TASK_WINDOW_MS
+    
+    // 查找最近活跃的非 subagent sessions
+    const recentSessions: Array<{ sessionKey: string; sessionId: string; updatedAt: number }> = []
+    
+    for (const [sessionKey, meta] of Object.entries(sessionsIndex)) {
+      if (!meta || typeof meta.sessionId !== 'string') continue
+      
+      // 跳过 subagent sessions（这些是被 spawn 的）
+      if (sessionKey.includes(':subagent:')) continue
+      
+      // 跳过 cron sessions（这些由 cron 管理）
+      if (sessionKey.includes(':cron:')) continue
+      
+      const updatedAt = typeof meta.updatedAt === 'number' ? meta.updatedAt : 0
+      
+      // 只看最近 5 分钟内活跃的 sessions
+      if (updatedAt > 0 && updatedAt >= cutoff) {
+        recentSessions.push({
+          sessionKey,
+          sessionId: meta.sessionId,
+          updatedAt
+        })
+      }
+    }
+    
+    // 按更新时间排序，最新的在前
+    recentSessions.sort((a, b) => b.updatedAt - a.updatedAt)
+    
+    // 检查最近的几个 sessions
+    for (const session of recentSessions.slice(0, 5)) {
+      const transcriptPath = path.join(agentSessionsDir, `${session.sessionId}.jsonl`)
+      if (!existsSync(transcriptPath)) continue
+      
+      try {
+        const content = await fs.readFile(transcriptPath, 'utf8')
+        const lines = content.split('\n').filter(l => l.trim())
+        
+        // 检查是否有最近的活动（assistant 消息或 tool 调用）
+        let hasRecentActivity = false
+        let lastActivityAt = 0
+        let taskLabel = 'Direct Task'
+        const activityEvents: SubagentActivityEvent[] = []
+        
+        // 从后往前扫描最近的消息
+        for (let i = lines.length - 1; i >= Math.max(0, lines.length - 20); i--) {
+          try {
+            const record = JSON.parse(lines[i])
+            const at = parseRecordTimestamp(record)
+            
+            if (at > 0 && at >= cutoff) {
+              hasRecentActivity = true
+              if (at > lastActivityAt) lastActivityAt = at
+              
+              // 提取任务信息
+              if (record.type === 'message' && record.message) {
+                const msg = record.message
+                const role = typeof msg.role === 'string' ? msg.role : ''
+                const blocks = Array.isArray(msg.content) ? msg.content : []
+                
+                // 从 user 消息提取任务描述
+                if (role === 'user' && activityEvents.length === 0) {
+                  for (const block of blocks) {
+                    if (block?.type === 'text' && typeof block.text === 'string') {
+                      const normalized = normalizeActivityText(block.text)
+                      if (normalized) {
+                        taskLabel = normalized
+                        break
+                      }
+                    }
+                  }
+                }
+                
+                // 收集活动事件
+                if (role === 'assistant') {
+                  for (const block of blocks) {
+                    if (!block || typeof block !== 'object') continue
+                    const b = block as Record<string, unknown>
+                    
+                    if ((b.type === 'toolCall' || b.type === 'tool_use') && typeof b.name === 'string') {
+                      activityEvents.push({
+                        key: `${record.id || i}:tool:${b.id || ''}`,
+                        text: `tool: ${b.name}`,
+                        at
+                      })
+                    } else if (b.type === 'text') {
+                      const normalized = normalizeActivityText(b.text)
+                      if (normalized) {
+                        activityEvents.push({
+                          key: `${record.id || i}:msg`,
+                          text: normalized,
+                          at
+                        })
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+        
+        if (hasRecentActivity) {
+          // 去重并限制数量
+          activityEvents.sort((a, b) => b.at - a.at)
+          const uniqueEvents = activityEvents.slice(0, SUBAGENT_ACTIVITY_EVENT_LIMIT)
+          
+          directTasks.push({
+            toolId: `direct:${session.sessionId}`,
+            label: taskLabel,
+            sessionKey: session.sessionKey,
+            activityEvents: uniqueEvents.length > 0 ? uniqueEvents : undefined
+          })
+        }
+      } catch {}
+    }
+  } catch {}
+  
+  return directTasks
+}
+
+/**
+ * 改进的函数：同时检测 spawn 任务和直接任务
+ */
+async function parseSubagentsEnhanced(agentSessionsDir: string, agentId: string): Promise<SubagentInfo[]> {
+  // 1. 获取通过 spawn 创建的子任务（原有逻辑）
+  const spawnedSubagents = await parseSubagents(agentSessionsDir, agentId)
+  
+  // 2. 获取直接执行的任务（新增逻辑）
+  const directTasks = await parseDirectTasks(agentSessionsDir, agentId)
+  
+  // 3. 合并结果，spawn 的任务优先
+  const allTasks = [...spawnedSubagents, ...directTasks]
+  
+  // 4. 去重（如果同一个 session 既有 spawn 又有直接任务，保留 spawn 的）
+  const dedupe = new Map<string, SubagentInfo>()
+  for (const task of allTasks) {
+    const key = task.sessionKey || task.toolId
+    if (!dedupe.has(key)) {
+      dedupe.set(key, task)
+    }
+  }
+  
+  return Array.from(dedupe.values())
+}
+
 async function parseCronJobs(agentSessionsDir: string, cronJobsForAgent: CronStoreJob[]): Promise<CronJobInfo[]> {
   if (cronJobsForAgent.length === 0) return []
 
@@ -816,11 +986,12 @@ export async function GET() {
             state = 'idle'
           }
 
-          // Parse subagents for online agents
+          // Parse subagents for online agents - 使用改进的函数
           let subagents: SubagentInfo[] | undefined
           let cronJobs: CronJobInfo[] | undefined
           if (state !== 'offline' && agentSessionsDir && existsSync(agentSessionsDir)) {
-            subagents = await parseSubagents(agentSessionsDir, agent.id)
+            // 使用改进的函数，可以检测直接任务和 spawn 任务
+            subagents = await parseSubagentsEnhanced(agentSessionsDir, agent.id)
             if (subagents.length === 0) subagents = undefined
             cronJobs = await parseCronJobs(
               agentSessionsDir,

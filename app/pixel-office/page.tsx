@@ -1644,22 +1644,42 @@ export default function PixelOfficePage() {
       : `${desktopWidth} ${maxHeight} overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl p-4`
   const displayAgents = useMemo<AgentActivity[]>(() => {
     const expanded: AgentActivity[] = []
+    
+    // 辅助函数：从 childSessionKey 提取 sub-agent ID
+    // 格式: agent:dev-agent:subagent:xxx 或 agent:writer-agent:subagent:xxx
+    const extractSubAgentId = (childSessionKey?: string): string | null => {
+      if (!childSessionKey) return null
+      const match = childSessionKey.match(/^agent:([^:]+):subagent:/)
+      return match ? match[1] : null
+    }
+    
+    // 辅助函数：根据 agent ID 查找对应的 agent 信息
+    const findAgentById = (agentId: string) => {
+      return agents.find(a => a.agentId === agentId)
+    }
+    
     for (const agent of agents) {
       expanded.push(agent)
       if (!agent.subagents?.length) continue
       for (const sub of agent.subagents) {
         const subKey = sub.sessionKey ? `${sub.sessionKey}::${sub.toolId}` : sub.toolId
+        
+        // 尝试从 childSessionKey 提取实际的 sub-agent ID
+        const subAgentId = extractSubAgentId(sub.childSessionKey)
+        const subAgentInfo = subAgentId ? findAgentById(subAgentId) : null
+        
         expanded.push({
           agentId: `subagent:${agent.agentId}:${subKey}`,
-          name: `${t('pixelOffice.tempWorker')} ${agent.agentId}`,
-          emoji: agent.emoji,
+          // 如果找到了实际的 sub-agent，使用它的名称和 emoji
+          name: subAgentInfo ? subAgentInfo.name : `${t('pixelOffice.tempWorker')} ${agent.agentId}`,
+          emoji: subAgentInfo ? subAgentInfo.emoji : agent.emoji,
           state: 'working',
           lastActive: agent.lastActive,
         })
       }
     }
     return expanded
-  }, [agents])
+  }, [agents, t])
 
   const mobileAgentPages: AgentActivity[][] = []
   for (let i = 0; i < displayAgents.length; i += 9) {
