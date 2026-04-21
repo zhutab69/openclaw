@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath, getAllAgents } from "@/lib/openclaw-paths";
 import { parseApiJsonSafely, shouldFallbackToCli, testSessionViaCli } from "@/lib/session-test-fallback";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
@@ -17,7 +17,9 @@ interface DmSessionResult {
 
 function getDmUser(agentId: string, platform: string): string | null {
   try {
-    const sessionsPath = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions/sessions.json`);
+    const sessionsPath = getAgentSessionsPath(agentId);
+    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
+    
     const raw = fs.readFileSync(sessionsPath, "utf-8");
     const sessions = JSON.parse(raw);
     let bestId: string | null = null;
@@ -99,11 +101,8 @@ export async function POST() {
     let agentList = config.agents?.list || [];
     if (agentList.length === 0) {
       try {
-        const agentsDir = path.join(OPENCLAW_HOME, "agents");
-        const dirs = fs.readdirSync(agentsDir, { withFileTypes: true });
-        agentList = dirs
-          .filter((d: any) => d.isDirectory() && !d.name.startsWith("."))
-          .map((d: any) => ({ id: d.name }));
+        const allAgents = getAllAgents();
+        agentList = allAgents.map(a => ({ id: a.agentId }));
       } catch {}
       if (agentList.length === 0) agentList = [{ id: "main" }];
     }

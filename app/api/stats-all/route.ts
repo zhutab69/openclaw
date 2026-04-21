@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getOpenClawInstances } from "@/lib/openclaw-paths";
 
 // 30秒内存缓存
 let statsCache: { data: any; ts: number } | null = null;
@@ -20,8 +20,8 @@ interface InternalDayStat extends DayStat {
   responseTimes: number[];
 }
 
-async function parseAgentSessions(agentId: string): Promise<InternalDayStat[]> {
-  const sessionsDir = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions`);
+async function parseAgentSessions(agentId: string, agentsDir: string): Promise<InternalDayStat[]> {
+  const sessionsDir = path.join(agentsDir, agentId, "sessions");
   const dayMap: Record<string, InternalDayStat> = {};
 
   let fileNames: string[];
@@ -121,12 +121,24 @@ export async function GET() {
   }
 
   try {
-    const agentsDir = path.join(OPENCLAW_HOME, "agents");
-    let agentIds: string[];
-    try { agentIds = fs.readdirSync(agentsDir).filter(f => fs.statSync(path.join(agentsDir, f)).isDirectory()); } catch { agentIds = []; }
+    const instances = getOpenClawInstances();
+    const allAgentDays: InternalDayStat[][] = [];
 
-    // 并行处理所有 agent
-    const allAgentDays = await Promise.all(agentIds.map(id => parseAgentSessions(id)));
+    // 遍历所有 OpenClaw 实例
+    for (const instance of instances) {
+      const agentsDir = instance.agentsDir;
+      
+      let agentIds: string[];
+      try { 
+        agentIds = fs.readdirSync(agentsDir).filter(f => fs.statSync(path.join(agentsDir, f)).isDirectory()); 
+      } catch { 
+        continue; // Skip this instance if agents directory doesn't exist
+      }
+
+      // 并行处理所有 agent
+      const instanceAgentDays = await Promise.all(agentIds.map(id => parseAgentSessions(id, agentsDir)));
+      allAgentDays.push(...instanceAgentDays);
+    }
 
     const dayMap: Record<string, InternalDayStat> = {};
     for (const agentDays of allAgentDays) {

@@ -1,12 +1,160 @@
 import os from "os";
 import path from "path";
+import fs from "fs";
 
 const home = os.homedir();
 
+/**
+ * Auto-discover all OpenClaw instances in user home directory
+ * Looks for directories matching pattern: .openclaw*
+ */
+function discoverOpenClawInstances(): string[] {
+  try {
+    const homeFiles = fs.readdirSync(home, { withFileTypes: true });
+    
+    // Find all directories starting with .openclaw
+    const openclawDirs = homeFiles
+      .filter(dirent => 
+        dirent.isDirectory() && 
+        dirent.name.startsWith('.openclaw')
+      )
+      .map(dirent => dirent.name)
+      .sort(); // Sort to ensure consistent order (.openclaw comes first)
+    
+    // If no instances found, default to .openclaw
+    return openclawDirs.length > 0 ? openclawDirs : ['.openclaw'];
+  } catch (error) {
+    console.error('Error discovering OpenClaw instances:', error);
+    return ['.openclaw']; // Fallback to default
+  }
+}
+
+// Support multiple OpenClaw instances
+// 1. If OPENCLAW_INSTANCES env var is set, use it (manual override)
+// 2. Otherwise, auto-discover all .openclaw* directories in home
+const OPENCLAW_INSTANCES_ENV = process.env.OPENCLAW_INSTANCES 
+  ? process.env.OPENCLAW_INSTANCES 
+  : discoverOpenClawInstances().join(',');
+
+export interface OpenClawInstance {
+  name: string;           // Instance name (e.g., "main", "dev", "image")
+  path: string;           // Full path to instance directory
+  configPath: string;     // Path to openclaw.json
+  agentsDir: string;      // Path to agents directory
+  exists: boolean;        // Whether the instance directory exists
+}
+
+/**
+ * Get all configured OpenClaw instances
+ */
+export function getOpenClawInstances(): OpenClawInstance[] {
+  const instanceDirs = OPENCLAW_INSTANCES_ENV.split(",").map(s => s.trim()).filter(Boolean);
+  
+  return instanceDirs.map(dirName => {
+    const instancePath = path.join(home, dirName);
+    const exists = fs.existsSync(instancePath);
+    
+    // Extract instance name from directory name
+    // ".openclaw" -> "main"
+    // ".openclaw-dev" -> "dev"
+    // ".openclaw-image" -> "image"
+    let instanceName: string;
+    if (dirName === ".openclaw") {
+      instanceName = "main";
+    } else if (dirName.startsWith(".openclaw-")) {
+      instanceName = dirName.substring(".openclaw-".length);
+    } else {
+      instanceName = dirName.replace(/^\./, ""); // Remove leading dot
+    }
+    
+    return {
+      name: instanceName,
+      path: instancePath,
+      configPath: path.join(instancePath, "openclaw.json"),
+      agentsDir: path.join(instancePath, "agents"),
+      exists
+    };
+  }).filter(instance => instance.exists);
+}
+
+/**
+ * Get a specific OpenClaw instance by name
+ */
+export function getOpenClawInstance(instanceName: string): OpenClawInstance | null {
+  const instances = getOpenClawInstances();
+  return instances.find(inst => inst.name === instanceName) || null;
+}
+
+/**
+ * Find which instance contains a specific agent
+ */
+export function findAgentInstance(agentId: string): OpenClawInstance | null {
+  const instances = getOpenClawInstances();
+  
+  for (const instance of instances) {
+    const agentPath = path.join(instance.agentsDir, agentId);
+    if (fs.existsSync(agentPath)) {
+      return instance;
+    }
+  }
+  
+  return null;
+}
+
+// Legacy exports for backward compatibility (use first available instance)
 export const OPENCLAW_HOME = process.env.OPENCLAW_HOME || path.join(home, ".openclaw");
 export const OPENCLAW_CONFIG_PATH = path.join(OPENCLAW_HOME, "openclaw.json");
 export const OPENCLAW_AGENTS_DIR = path.join(OPENCLAW_HOME, "agents");
 export const OPENCLAW_PIXEL_OFFICE_DIR = path.join(OPENCLAW_HOME, "pixel-office");
+
+/**
+ * Get agent's sessions.json path
+ * Automatically finds the instance containing the agent
+ */
+export function getAgentSessionsPath(agentId: string): string | null {
+  const instance = findAgentInstance(agentId);
+  if (!instance) return null;
+  return path.join(instance.agentsDir, agentId, 'sessions', 'sessions.json');
+}
+
+/**
+ * Get all agents directories from all instances
+ */
+export function getAllAgentsDirs(): Array<{ instanceName: string; agentsDir: string; instancePath: string }> {
+  return getOpenClawInstances().map(inst => ({
+    instanceName: inst.name,
+    agentsDir: inst.agentsDir,
+    instancePath: inst.path
+  }));
+}
+
+/**
+ * Get all agents from all instances
+ */
+export function getAllAgents(): Array<{ agentId: string; instanceName: string; instancePath: string }> {
+  const instances = getOpenClawInstances();
+  const allAgents: Array<{ agentId: string; instanceName: string; instancePath: string }> = [];
+  
+  for (const instance of instances) {
+    try {
+      if (!fs.existsSync(instance.agentsDir)) continue;
+      
+      const dirs = fs.readdirSync(instance.agentsDir, { withFileTypes: true });
+      const agents = dirs
+        .filter(d => d.isDirectory() && !d.name.startsWith('.'))
+        .map(d => ({
+          agentId: d.name,
+          instanceName: instance.name,
+          instancePath: instance.path
+        }));
+      allAgents.push(...agents);
+    } catch {
+      // Skip if directory doesn't exist or can't be read
+    }
+  }
+  
+  return allAgents;
+}
 
 function uniquePaths(paths: Array<string | undefined>): string[] {
   return Array.from(new Set(paths.filter((value): value is string => Boolean(value && value.trim()))));

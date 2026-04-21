@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { DEFAULT_MODEL_PROBE_TIMEOUT_MS, parseModelRef, probeModel } from "@/lib/model-probe";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents } from "@/lib/openclaw-paths";
 
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 const PROBE_TIMEOUT_MS = DEFAULT_MODEL_PROBE_TIMEOUT_MS;
@@ -17,11 +17,8 @@ function loadAgentList(config: any): AgentConfig[] {
   if (agentList.length > 0) return agentList;
 
   try {
-    const agentsDir = path.join(OPENCLAW_HOME, "agents");
-    const dirs = fs.readdirSync(agentsDir, { withFileTypes: true });
-    agentList = dirs
-      .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-      .map((d) => ({ id: d.name }));
+    const allAgents = getAllAgents();
+    agentList = allAgents.map(a => ({ id: a.agentId }));
   } catch {}
 
   if (agentList.length === 0) return [{ id: "main" }];

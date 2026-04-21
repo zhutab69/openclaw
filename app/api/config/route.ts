@@ -2,14 +2,11 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getConfigCache, setConfigCache } from "@/lib/config-cache";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getOpenClawInstances, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents, getAgentSessionsPath, findAgentInstance } from "@/lib/openclaw-paths";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 
-// 配置文件路径：优先使用 OPENCLAW_HOME 环境变量，否则默认 ~/.openclaw
-const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
-const OPENCLAW_DIR = OPENCLAW_HOME;
-
 const CACHE_TTL_MS = 30_000;
+const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 
 // 从配置的 allowFrom 读取用户 id，用于构建 session key
 
@@ -27,7 +24,12 @@ interface SessionStatus {
 
 function getAgentSessionStatus(agentId: string): SessionStatus {
   const result: SessionStatus = { lastActive: null, totalTokens: 0, contextTokens: 0, sessionCount: 0, todayAvgResponseMs: 0, messageCount: 0, weeklyResponseMs: [], weeklyTokens: [] };
-  const sessionsDir = path.join(OPENCLAW_DIR, `agents/${agentId}/sessions`);
+  
+  // Find the instance containing this agent
+  const instance = findAgentInstance(agentId);
+  if (!instance) return result;
+  
+  const sessionsDir = path.join(instance.agentsDir, agentId, 'sessions');
   
   const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   
@@ -231,14 +233,14 @@ function getChannelDirectPeerIds(
   return map;
 }
 // 从 IDENTITY.md 读取机器人名字
-function readIdentityName(agentId: string, agentDir?: string, workspace?: string): string | null {
+function readIdentityName(agentId: string, openclawDir: string, agentDir?: string, workspace?: string): string | null {
   const candidates = [
     agentDir ? path.join(agentDir, "IDENTITY.md") : null,
     workspace ? path.join(workspace, "IDENTITY.md") : null,
-    path.join(OPENCLAW_DIR, `agents/${agentId}/agent/IDENTITY.md`),
-    path.join(OPENCLAW_DIR, `workspace-${agentId}/IDENTITY.md`),
+    path.join(openclawDir, `agents/${agentId}/agent/IDENTITY.md`),
+    path.join(openclawDir, `workspace-${agentId}/IDENTITY.md`),
     // 只有 main agent 才 fallback 到默认 workspace
-    agentId === "main" ? path.join(OPENCLAW_DIR, `workspace/IDENTITY.md`) : null,
+    agentId === "main" ? path.join(openclawDir, `workspace/IDENTITY.md`) : null,
   ].filter(Boolean) as string[];
 
   for (const p of candidates) {
@@ -301,14 +303,11 @@ export async function GET() {
     const channels = config.channels || {};
     const feishuAccounts = channels.feishu?.accounts || {};
 
-    // Auto-discover agents from ~/.openclaw/agents/ when agents.list is empty
+    // Auto-discover agents from all instances when agents.list is empty
     if (agentList.length === 0) {
       try {
-        const agentsDir = path.join(OPENCLAW_DIR, "agents");
-        const dirs = fs.readdirSync(agentsDir, { withFileTypes: true });
-        agentList = dirs
-          .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-          .map((d) => ({ id: d.name }));
+        const allAgents = getAllAgents();
+        agentList = allAgents.map(a => ({ id: a.agentId }));
       } catch {}
       // If still empty, at least include "main"
       if (agentList.length === 0) {
@@ -321,9 +320,11 @@ export async function GET() {
     const sessionsMap = new Map<string, any>();
     for (const agentId of agentIds) {
       try {
-        const sessionsPath = path.join(OPENCLAW_DIR, `agents/${agentId}/sessions/sessions.json`);
-        const raw = fs.readFileSync(sessionsPath, "utf-8");
-        sessionsMap.set(agentId, JSON.parse(raw));
+        const sessionsPath = getAgentSessionsPath(agentId);
+        if (sessionsPath && fs.existsSync(sessionsPath)) {
+          const raw = fs.readFileSync(sessionsPath, "utf-8");
+          sessionsMap.set(agentId, JSON.parse(raw));
+        }
       } catch {}
     }
 
@@ -348,7 +349,9 @@ export async function GET() {
     // 构建 agent 详情
     const agents = await Promise.all(agentList.map(async (agent: any) => {
       const id = agent.id;
-      const identityName = readIdentityName(id, agent.agentDir, agent.workspace);
+      const instance = findAgentInstance(id);
+      const openclawDir = instance?.path || OPENCLAW_HOME;
+      const identityName = readIdentityName(id, openclawDir, agent.agentDir, agent.workspace);
       const name = identityName || agent.name || id;
       const emoji = agent.identity?.emoji || "🤖";
       const model = normalizeModelRef(agent.model, defaultModel);

@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getOpenClawInstances } from "@/lib/openclaw-paths";
 
 // 状态: working(2分钟内有assistant消息) / online(10分钟内) / idle(24小时内) / offline(超过24小时)
 type AgentState = "working" | "online" | "idle" | "offline";
 
 interface AgentStatus {
   agentId: string;
+  instanceName: string;  // 新增：实例名称
   state: AgentState;
   lastActive: number | null;
 }
 
-function getAgentState(agentId: string): AgentStatus {
-  const sessionsDir = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions`);
+function getAgentState(agentId: string, instanceName: string, agentsDir: string): AgentStatus {
+  const sessionsDir = path.join(agentsDir, agentId, "sessions");
   const now = Date.now();
   let lastActive: number | null = null;
   let lastAssistantTs: number | null = null;
@@ -93,23 +94,32 @@ function getAgentState(agentId: string): AgentStatus {
     }
   }
 
-  return { agentId, state, lastActive };
+  return { agentId, instanceName, state, lastActive };
 }
 
 export async function GET() {
   try {
-    const agentsDir = path.join(OPENCLAW_HOME, "agents");
-    let agentIds: string[];
-    try {
-      agentIds = fs.readdirSync(agentsDir, { withFileTypes: true })
-        .filter(d => d.isDirectory() && !d.name.startsWith("."))
-        .map(d => d.name);
-    } catch {
-      agentIds = ["main"];
+    const instances = getOpenClawInstances();
+    const allStatuses: AgentStatus[] = [];
+
+    // 遍历所有 OpenClaw 实例
+    for (const instance of instances) {
+      const agentsDir = instance.agentsDir;
+      
+      let agentIds: string[];
+      try {
+        agentIds = fs.readdirSync(agentsDir, { withFileTypes: true })
+          .filter(d => d.isDirectory() && !d.name.startsWith("."))
+          .map(d => d.name);
+      } catch {
+        continue; // Skip this instance if agents directory doesn't exist
+      }
+
+      const statuses = agentIds.map(id => getAgentState(id, instance.name, agentsDir));
+      allStatuses.push(...statuses);
     }
 
-    const statuses = agentIds.map(id => getAgentState(id));
-    return NextResponse.json({ statuses });
+    return NextResponse.json({ statuses: allStatuses });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

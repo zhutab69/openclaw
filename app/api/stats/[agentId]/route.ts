@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { findAgentInstance } from "@/lib/openclaw-paths";
 
 interface DayStat {
   date: string; // YYYY-MM-DD
@@ -13,8 +13,8 @@ interface DayStat {
   responseTimes: number[]; // internal, stripped before response
 }
 
-function parseSessions(agentId: string): Omit<DayStat, "responseTimes">[] {
-  const sessionsDir = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions`);
+function parseSessions(agentId: string, agentsDir: string): Omit<DayStat, "responseTimes">[] {
+  const sessionsDir = path.join(agentsDir, agentId, "sessions");
   const dayMap: Record<string, DayStat> = {};
 
   // Find all JSONL files (skip deleted ones)
@@ -96,7 +96,14 @@ function parseSessions(agentId: string): Omit<DayStat, "responseTimes">[] {
 export async function GET(_req: Request, { params }: { params: Promise<{ agentId: string }> }) {
   try {
     const { agentId } = await params;
-    const daily = parseSessions(agentId);
+    
+    // Find which instance contains this agent
+    const instance = findAgentInstance(agentId);
+    if (!instance) {
+      return NextResponse.json({ error: `Agent ${agentId} not found in any OpenClaw instance` }, { status: 404 });
+    }
+    
+    const daily = parseSessions(agentId, instance.agentsDir);
 
     // Aggregate weekly and monthly
     const weekMap: Record<string, Omit<DayStat, "responseTimes">> = {};

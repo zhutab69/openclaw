@@ -1,12 +1,27 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getAgentSessionsPath } from "@/lib/openclaw-paths";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ agentId: string }> }) {
   try {
     const { agentId } = await params;
-    const sessionsPath = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions/sessions.json`);
+    const sessionsPath = getAgentSessionsPath(agentId);
+    
+    if (!sessionsPath) {
+      return NextResponse.json(
+        { error: `Agent ${agentId} not found in any OpenClaw instance` }, 
+        { status: 404 }
+      );
+    }
+    
+    if (!fs.existsSync(sessionsPath)) {
+      return NextResponse.json(
+        { error: `Sessions file not found for agent ${agentId}` }, 
+        { status: 404 }
+      );
+    }
+    
     const raw = fs.readFileSync(sessionsPath, "utf-8");
     const sessions = JSON.parse(raw);
 

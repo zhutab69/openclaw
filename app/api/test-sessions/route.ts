@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents } from "@/lib/openclaw-paths";
 import { parseApiJsonSafely, shouldFallbackToCli, testSessionViaCli } from "@/lib/session-test-fallback";
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 
@@ -20,11 +20,8 @@ export async function POST() {
     let agentList = config.agents?.list || [];
     if (agentList.length === 0) {
       try {
-        const agentsDir = path.join(OPENCLAW_HOME, "agents");
-        const dirs = fs.readdirSync(agentsDir, { withFileTypes: true });
-        agentList = dirs
-          .filter((d: any) => d.isDirectory() && !d.name.startsWith("."))
-          .map((d: any) => ({ id: d.name }));
+        const allAgents = getAllAgents();
+        agentList = allAgents.map(a => ({ id: a.agentId }));
       } catch {}
       if (agentList.length === 0) agentList = [{ id: "main" }];
     }

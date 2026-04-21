@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath } from "@/lib/openclaw-paths";
 const ALERTS_CONFIG_PATH = path.join(OPENCLAW_HOME, "alerts.json");
 
 interface AlertRule {
@@ -101,7 +101,9 @@ function getFeishuAccountForAgent(agentId: string, feishuConfig: any, bindings: 
 // 获取 agent 最近的发过消息的飞书用户
 function getFeishuDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = path.join(OPENCLAW_HOME, `agents/${agentId}/sessions/sessions.json`);
+    const sessionsPath = getAgentSessionsPath(agentId);
+    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
+    
     const raw = fs.readFileSync(sessionsPath, "utf-8");
     const sessions = JSON.parse(raw);
     let bestId: string | null = null;

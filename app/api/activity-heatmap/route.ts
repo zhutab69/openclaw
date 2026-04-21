@@ -1,53 +1,63 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { OPENCLAW_HOME, getAllAgentsDirs } from "@/lib/openclaw-paths";
 
 // Server-side cache: 5 min TTL
 let cache: { data: any; ts: number } | null = null;
 const CACHE_TTL = 5 * 60 * 1000;
 
 function buildHeatmapData() {
-  const agentsDir = path.join(OPENCLAW_HOME, "agents");
-  let agentIds: string[];
-  try {
-    agentIds = fs.readdirSync(agentsDir).filter(f =>
-      fs.statSync(path.join(agentsDir, f)).isDirectory()
-    );
-  } catch {
-    agentIds = [];
-  }
-
+  const agentsDirs = getAllAgentsDirs();
+  
   const result: { agentId: string; grid: number[][] }[] = [];
+  
+  // Track agents we've already processed to avoid duplicates
+  const processedAgents = new Set<string>();
 
-  for (const agentId of agentIds) {
-    const grid: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
-    const sessionsDir = path.join(agentsDir, agentId, "sessions");
-    let files: string[];
+  for (const { instanceName, agentsDir } of agentsDirs) {
+    let agentIds: string[];
     try {
-      files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
-    } catch { continue; }
-
-    for (const file of files) {
-      let content: string;
-      try { content = fs.readFileSync(path.join(sessionsDir, file), "utf-8"); } catch { continue; }
-
-      for (const line of content.trim().split("\n")) {
-        let entry: any;
-        try { entry = JSON.parse(line); } catch { continue; }
-        if (entry.type !== "message" || !entry.message || !entry.timestamp) continue;
-        if (entry.message.role !== "assistant") continue;
-
-        const dt = new Date(entry.timestamp);
-        const shanghai = new Date(dt.toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
-        const hour = shanghai.getHours();
-        const jsDay = shanghai.getDay(); // 0=Sun
-        const dayOfWeek = jsDay === 0 ? 6 : jsDay - 1; // 0=Mon … 6=Sun
-        grid[dayOfWeek][hour]++;
-      }
+      agentIds = fs.readdirSync(agentsDir).filter(f =>
+        fs.statSync(path.join(agentsDir, f)).isDirectory()
+      );
+    } catch {
+      continue;
     }
 
-    result.push({ agentId, grid });
+    for (const agentId of agentIds) {
+      // Skip if we've already processed this agent (avoid duplicates across instances)
+      if (processedAgents.has(agentId)) continue;
+      processedAgents.add(agentId);
+
+      const grid: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
+      const sessionsDir = path.join(agentsDir, agentId, "sessions");
+      let files: string[];
+      try {
+        files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
+      } catch { continue; }
+
+      for (const file of files) {
+        let content: string;
+        try { content = fs.readFileSync(path.join(sessionsDir, file), "utf-8"); } catch { continue; }
+
+        for (const line of content.trim().split("\n")) {
+          let entry: any;
+          try { entry = JSON.parse(line); } catch { continue; }
+          if (entry.type !== "message" || !entry.message || !entry.timestamp) continue;
+          if (entry.message.role !== "assistant") continue;
+
+          const dt = new Date(entry.timestamp);
+          const shanghai = new Date(dt.toLocaleString("en-US", { timeZone: "Asia/Shanghai" }));
+          const hour = shanghai.getHours();
+          const jsDay = shanghai.getDay(); // 0=Sun
+          const dayOfWeek = jsDay === 0 ? 6 : jsDay - 1; // 0=Mon … 6=Sun
+          grid[dayOfWeek][hour]++;
+        }
+      }
+
+      result.push({ agentId, grid });
+    }
   }
 
   return { agents: result };

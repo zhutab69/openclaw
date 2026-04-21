@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { promises as fs, existsSync } from 'fs'
 import path from 'path'
 import { parseJsonText } from '@/lib/json'
-import { OPENCLAW_AGENTS_DIR, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from '@/lib/openclaw-paths'
+import { getOpenClawInstances } from '@/lib/openclaw-paths'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -60,6 +60,7 @@ export interface CronJobInfo {
 
 export interface AgentActivity {
   agentId: string
+  instanceName: string  // 新增：实例名称
   name: string
   emoji: string
   state: 'idle' | 'working' | 'waiting' | 'offline'
@@ -170,15 +171,15 @@ function truncateSummary(raw: string, maxLen = 120): string {
   return compact.length > maxLen ? `${compact.slice(0, maxLen - 1)}…` : compact
 }
 
-function resolveCronStorePath(config: any): string {
+function resolveCronStorePath(config: any, openclawHome: string): string {
   const raw = typeof config?.cron?.store === 'string' ? config.cron.store.trim() : ''
-  if (!raw) return path.join(OPENCLAW_HOME, 'cron', 'jobs.json')
+  if (!raw) return path.join(openclawHome, 'cron', 'jobs.json')
   if (raw.startsWith('~')) return path.join(process.env.HOME || '', raw.slice(1))
   return path.resolve(raw)
 }
 
-async function loadCronJobs(config: any): Promise<CronStoreJob[]> {
-  const storePath = resolveCronStorePath(config)
+async function loadCronJobs(config: any, openclawHome: string): Promise<CronStoreJob[]> {
+  const storePath = resolveCronStorePath(config, openclawHome)
   if (!existsSync(storePath)) return []
   try {
     const raw = await fs.readFile(storePath, 'utf8')
@@ -939,85 +940,112 @@ async function parseCronJobs(agentSessionsDir: string, cronJobsForAgent: CronSto
 }
 
 export async function GET() {
-  const configPath = OPENCLAW_CONFIG_PATH
-  const agentsDir = OPENCLAW_AGENTS_DIR
-
-  const agents: AgentActivity[] = []
+  const instances = getOpenClawInstances();
+  const allAgents: AgentActivity[] = [];
 
   try {
-    if (existsSync(configPath)) {
+    // 遍历所有 OpenClaw 实例
+    for (const instance of instances) {
+      const configPath = instance.configPath;
+      const agentsDir = instance.agentsDir;
+      const openclawHome = instance.path;
+
+      if (!existsSync(configPath)) {
+        continue; // Skip this instance if config doesn't exist
+      }
+
       const configContent = await fs.readFile(configPath, 'utf8')
       const config = parseJsonText(configContent)
 
       const agentList = await loadAgentList(config, agentsDir)
-      if (agentList.length > 0) {
-        const now = Date.now()
-        const liveCronJobs = await loadCronJobs(config)
+      if (agentList.length === 0) {
+        continue; // Skip this instance if no agents
+      }
 
-        for (const agent of agentList) {
-          let lastActive = 0
-          let agentSessionsDir = ''
+      const now = Date.now()
+      const liveCronJobs = await loadCronJobs(config, openclawHome)
 
-          if (existsSync(agentsDir)) {
-            agentSessionsDir = path.join(agentsDir, agent.id, 'sessions')
-            if (existsSync(agentSessionsDir)) {
-              try {
-                const files = await fs.readdir(agentSessionsDir)
-                for (const file of files) {
-                  const filePath = path.join(agentSessionsDir, file)
-                  const stat = await fs.stat(filePath)
-                  if (stat.mtimeMs > lastActive) {
-                    lastActive = stat.mtimeMs
-                  }
+      for (const agent of agentList) {
+        let lastActive = 0
+        let agentSessionsDir = ''
+
+        if (existsSync(agentsDir)) {
+          agentSessionsDir = path.join(agentsDir, agent.id, 'sessions')
+          if (existsSync(agentSessionsDir)) {
+            try {
+              const files = await fs.readdir(agentSessionsDir)
+              for (const file of files) {
+                const filePath = path.join(agentSessionsDir, file)
+                const stat = await fs.stat(filePath)
+                if (stat.mtimeMs > lastActive) {
+                  lastActive = stat.mtimeMs
                 }
-              } catch {
-                // Ignore
               }
+            } catch {
+              // Ignore
             }
           }
-
-          let state: 'idle' | 'working' | 'waiting' | 'offline'
-          const timeDiff = now - lastActive
-          if (lastActive === 0 || timeDiff > 10 * 60 * 1000) {
-            state = 'offline'
-          } else if (timeDiff <= 2 * 60 * 1000) {
-            state = 'working'
-          } else {
-            state = 'idle'
-          }
-
-          // Parse subagents for online agents - 使用改进的函数
-          let subagents: SubagentInfo[] | undefined
-          let cronJobs: CronJobInfo[] | undefined
-          if (state !== 'offline' && agentSessionsDir && existsSync(agentSessionsDir)) {
-            // 使用改进的函数，可以检测直接任务和 spawn 任务
-            subagents = await parseSubagentsEnhanced(agentSessionsDir, agent.id)
-            if (subagents.length === 0) subagents = undefined
-            cronJobs = await parseCronJobs(
-              agentSessionsDir,
-              liveCronJobs.filter((job) => inferCronOwnerAgentId(job) === agent.id),
-            )
-            if (cronJobs.length === 0) cronJobs = undefined
-          }
-
-          agents.push({
-            agentId: agent.id,
-            name: agent.name || agent.id,
-            emoji: agent.identity?.emoji || agent.emoji || '🤖',
-            state,
-            lastActive,
-            subagents,
-            cronJobs,
-          })
         }
+
+        let state: 'idle' | 'working' | 'waiting' | 'offline'
+        const timeDiff = now - lastActive
+        if (lastActive === 0 || timeDiff > 10 * 60 * 1000) {
+          state = 'offline'
+        } else if (timeDiff <= 2 * 60 * 1000) {
+          state = 'working'
+        } else {
+          state = 'idle'
+        }
+
+        // Parse subagents for online agents - 使用改进的函数
+        let subagents: SubagentInfo[] | undefined
+        let cronJobs: CronJobInfo[] | undefined
+        if (state !== 'offline' && agentSessionsDir && existsSync(agentSessionsDir)) {
+          // 使用改进的函数，可以检测直接任务和 spawn 任务
+          subagents = await parseSubagentsEnhanced(agentSessionsDir, agent.id)
+          if (subagents.length === 0) subagents = undefined
+          cronJobs = await parseCronJobs(
+            agentSessionsDir,
+            liveCronJobs.filter((job) => inferCronOwnerAgentId(job) === agent.id),
+          )
+          if (cronJobs.length === 0) cronJobs = undefined
+        }
+
+        allAgents.push({
+          agentId: agent.id,
+          instanceName: instance.name,
+          name: agent.name || agent.id,
+          emoji: agent.identity?.emoji || agent.emoji || '🤖',
+          state,
+          lastActive,
+          subagents,
+          cronJobs,
+        })
       }
     }
   } catch (error) {
     console.error('Error reading agent activity:', error)
   }
 
+  // 按 agentId 去重：同一个 agent 可能在多个实例中存在，保留最近活跃的
+  // 如果活跃时间相同，优先保留有自定义名字的（非 agentId 本身）
+  const deduped = new Map<string, AgentActivity>();
+  for (const agent of allAgents) {
+    const existing = deduped.get(agent.agentId);
+    if (!existing) {
+      deduped.set(agent.agentId, agent);
+    } else {
+      const existingHasName = existing.name !== existing.agentId;
+      const newHasName = agent.name !== agent.agentId;
+      // Prefer the one with a custom name; if both have names, prefer more recent
+      if ((!existingHasName && newHasName) || agent.lastActive > existing.lastActive) {
+        deduped.set(agent.agentId, agent);
+      }
+    }
+  }
+
   return NextResponse.json(
-    { agents },
+    { agents: Array.from(deduped.values()) },
     { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } },
   )
 }
