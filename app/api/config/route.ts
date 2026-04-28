@@ -346,6 +346,15 @@ export async function GET() {
     }
     const discordDmAllowFrom = channels.discord?.dm?.allowFrom || [];
 
+    // Agent 端口映射
+    const agentPortMap: Record<string, number> = {
+      "main": 18789,
+      "writer-agent": 3010,
+      "dev-agent": 3020,
+      "info-agent": 3030,
+      "image-agent": 3040,
+    };
+
     // 构建 agent 详情
     const agents = await Promise.all(agentList.map(async (agent: any) => {
       const id = agent.id;
@@ -355,6 +364,7 @@ export async function GET() {
       const name = identityName || agent.name || id;
       const emoji = agent.identity?.emoji || "🤖";
       const model = normalizeModelRef(agent.model, defaultModel);
+      const port = agentPortMap[id] || 18789; // fallback to main gateway port
 
       // 查找绑定的平台
       const platforms: { name: string; accountId?: string; appId?: string; botOpenId?: string; botUserId?: string }[] = [];
@@ -419,7 +429,7 @@ export async function GET() {
         }
       }
 
-      return { id, name, emoji, model, platforms };
+      return { id, name, emoji, model, platforms, port };
     }));
 
     // 为每个 agent 添加 session 状态

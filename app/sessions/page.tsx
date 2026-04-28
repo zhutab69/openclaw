@@ -11,6 +11,7 @@ interface AgentInfo {
   name: string;
   emoji: string;
   model: string;
+  port?: number;
   session?: {
     lastActive: number | null;
     totalTokens: number;
@@ -161,6 +162,7 @@ function AgentPicker() {
 function SessionList({ agentId }: { agentId: string }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [gateway, setGateway] = useState<GatewayInfo>({ port: 18789 });
+  const [agentPort, setAgentPort] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [testResults, setTestResults] = useState<Record<string, { status: string; elapsed?: number; reply?: string; error?: string }>>({});
@@ -195,6 +197,11 @@ function SessionList({ agentId }: { agentId: string }) {
         if (sessData.error) setError(sessData.error);
         else setSessions(sessData.sessions || []);
         if (configData.gateway) setGateway(configData.gateway);
+        // Extract agent port from config
+        if (configData.agents) {
+          const agent = configData.agents.find((a: any) => a.id === agentId);
+          if (agent?.port) setAgentPort(agent.port);
+        }
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -290,8 +297,10 @@ function SessionList({ agentId }: { agentId: string }) {
       <div className="space-y-3">
         {sessions.map((s) => {
           const typeInfo = getTypeLabel(s.type);
-          let chatUrl = buildGatewayUrl(gateway.port, "/chat", { session: s.key }, gateway.host);
-          if (gateway.token) chatUrl = buildGatewayUrl(gateway.port, "/chat", { session: s.key, token: gateway.token }, gateway.host);
+          // Use agent's own port instead of gateway port
+          const targetPort = agentPort || gateway.port;
+          let chatUrl = buildGatewayUrl(targetPort, "/chat", { session: s.key }, gateway.host);
+          if (gateway.token) chatUrl = buildGatewayUrl(targetPort, "/chat", { session: s.key, token: gateway.token }, gateway.host);
           return (
             <div
               key={s.key}

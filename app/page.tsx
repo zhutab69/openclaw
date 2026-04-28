@@ -26,6 +26,7 @@ interface Agent {
   emoji: string;
   model: string;
   platforms: Platform[];
+  port?: number;
   session?: {
     lastActive: number | null;
     totalTokens: number;

@@ -852,6 +852,7 @@ export default function PixelOfficePage() {
             model: agent.model || '',
             platforms: Array.isArray(agent.platforms) ? agent.platforms : [],
             session: agent.session || undefined,
+            port: agent.port,
           })
           if (agent.session) {
             map.set(agent.id, {
@@ -1981,6 +1982,7 @@ export default function PixelOfficePage() {
             emoji: configAgent?.emoji || runtimeAgent?.emoji || '🤖',
             model: configAgent?.model || '',
             platforms: configAgent?.platforms || [],
+            port: configAgent?.port,
             session: stats
               ? {
                   lastActive: stats.lastActive,

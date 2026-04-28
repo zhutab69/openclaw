@@ -30,6 +30,7 @@ export interface AgentCardAgent {
   model: string;
   platforms: AgentPlatform[];
   session?: AgentCardSession;
+  port?: number;
 }
 
 export interface AgentModelOptionGroup {
@@ -151,6 +152,7 @@ function PlatformBadge({
   gatewayHost,
   t,
   testResult,
+  agentPort,
 }: {
   platform: AgentPlatform;
   agentId: string;
@@ -159,6 +161,7 @@ function PlatformBadge({
   gatewayHost?: string;
   t: TFunc;
   testResult?: PlatformTestResult | null;
+  agentPort?: number;
 }) {
   const pName = platform.name;
   const displayName = getPlatformDisplayName(pName);
@@ -212,8 +215,10 @@ function PlatformBadge({
   } else {
     sessionKey = `agent:${agentId}:main`;
   }
-  let sessionUrl = buildGatewayUrl(gatewayPort, "/chat", { session: sessionKey }, gatewayHost);
-  if (gatewayToken) sessionUrl = buildGatewayUrl(gatewayPort, "/chat", { session: sessionKey, token: gatewayToken }, gatewayHost);
+  // Use agent's own port instead of gateway port
+  const targetPort = agentPort || gatewayPort;
+  let sessionUrl = buildGatewayUrl(targetPort, "/chat", { session: sessionKey }, gatewayHost);
+  if (gatewayToken) sessionUrl = buildGatewayUrl(targetPort, "/chat", { session: sessionKey, token: gatewayToken }, gatewayHost);
 
   const badgeStyle = meta?.badgeStyle || "bg-gray-500/20 text-gray-300 border border-gray-500/30 hover:bg-gray-500/40 hover:border-gray-400";
   const translated = t(`platform.${displayName}`);
@@ -382,8 +387,10 @@ export function AgentCard({
   const [isSavingModel, setIsSavingModel] = useState(false);
   const [modelSaveError, setModelSaveError] = useState<string | null>(null);
   const sessionKey = `agent:${agent.id}:main`;
-  let sessionUrl = buildGatewayUrl(gatewayPort, "/chat", { session: sessionKey }, gatewayHost);
-  if (gatewayToken) sessionUrl = buildGatewayUrl(gatewayPort, "/chat", { session: sessionKey, token: gatewayToken }, gatewayHost);
+  // Use agent's own port instead of gateway port
+  const targetPort = agent.port || gatewayPort;
+  let sessionUrl = buildGatewayUrl(targetPort, "/chat", { session: sessionKey }, gatewayHost);
+  if (gatewayToken) sessionUrl = buildGatewayUrl(targetPort, "/chat", { session: sessionKey, token: gatewayToken }, gatewayHost);
   const modelProvider = agent.model.includes("/") ? agent.model.split("/", 1)[0] : "default";
   const modelAccessMode = providerAccessModeMap?.[modelProvider];
   const canSwitchModel = !!onModelChange && !!modelOptions && modelOptions.length > 0;
@@ -545,7 +552,7 @@ export function AgentCard({
               const dmResult = dmSessionResults ? dmSessionResults[dmKey] : undefined;
               return (
                 <div key={i} className="grid grid-cols-2 items-center gap-2">
-                  <PlatformBadge platform={p} agentId={agent.id} gatewayPort={gatewayPort} gatewayToken={gatewayToken} gatewayHost={gatewayHost} t={t} testResult={pResult} />
+                  <PlatformBadge platform={p} agentId={agent.id} gatewayPort={gatewayPort} gatewayToken={gatewayToken} gatewayHost={gatewayHost} t={t} testResult={pResult} agentPort={agent.port} />
                   <div className="flex justify-end">
                     {dmResult === undefined ? (
                       <span className="text-sm text-[var(--text-muted)]">DM Session: --</span>
