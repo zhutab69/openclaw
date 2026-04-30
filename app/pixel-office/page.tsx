@@ -1647,7 +1647,7 @@ export default function PixelOfficePage() {
     const expanded: AgentActivity[] = []
     
     // 辅助函数：从 childSessionKey 提取 sub-agent ID
-    // 格式: agent:dev-agent:subagent:xxx 或 agent:writer-agent:subagent:xxx
+    // 格式: agent:coder-agent:subagent:xxx 或 agent:writer-agent:subagent:xxx
     const extractSubAgentId = (childSessionKey?: string): string | null => {
       if (!childSessionKey) return null
       const match = childSessionKey.match(/^agent:([^:]+):subagent:/)

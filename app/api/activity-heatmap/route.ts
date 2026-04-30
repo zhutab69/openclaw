@@ -4,8 +4,8 @@ import path from "path";
 import { OPENCLAW_HOME, getAllAgentsDirs } from "@/lib/openclaw-paths";
 
 // Server-side cache: 5 min TTL
+const CACHE_TTL_MS = 5 * 60 * 1000;
 let cache: { data: any; ts: number } | null = null;
-const CACHE_TTL = 5 * 60 * 1000;
 
 function buildHeatmapData() {
   const agentsDirs = getAllAgentsDirs();
@@ -70,7 +70,7 @@ function buildHeatmapData() {
  */
 export async function GET() {
   try {
-    if (cache && Date.now() - cache.ts < CACHE_TTL) {
+    if (cache && Date.now() - cache.ts < CACHE_TTL_MS) {
       return NextResponse.json(cache.data);
     }
     const data = buildHeatmapData();

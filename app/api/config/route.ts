@@ -7,6 +7,50 @@ import { shouldHidePlatformChannel } from "@/lib/platforms";
 
 const CACHE_TTL_MS = 30_000;
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
+const AGENT_PORTS_PATH = path.join(OPENCLAW_HOME, "agent-ports.json");
+
+// 从各 sub-agent 的 openclaw.json 动态读取端口配置
+function readAgentPorts(): Record<string, number> {
+  const ports: Record<string, number> = { "main": 18789 };
+  
+  // 1. 尝试从 agent-ports.json 读取（向后兼容）
+  try {
+    if (fs.existsSync(AGENT_PORTS_PATH)) {
+      const content = fs.readFileSync(AGENT_PORTS_PATH, "utf-8");
+      return JSON.parse(content);
+    }
+  } catch {}
+  
+  // 2. 从主配置读取 agent 列表，再从各 sub-agent 配置读取端口
+  try {
+    const raw = fs.readFileSync(CONFIG_PATH, "utf-8");
+    const config = JSON.parse(raw);
+    const agentList = config.agents?.list || [];
+    const home = require("os").homedir();
+    
+    for (const agent of agentList) {
+      const id = agent.id;
+      if (id === "main") continue;
+      
+      // 从 agent id 提取 profile 名称（去掉 -agent 后缀）
+      const profile = id.endsWith("-agent") ? id.replace(/-agent$/, "") : id;
+      const subConfigPath = path.join(home, `.openclaw-${profile}`, "openclaw.json");
+      
+      try {
+        if (fs.existsSync(subConfigPath)) {
+          const subRaw = fs.readFileSync(subConfigPath, "utf-8");
+          const subConfig = JSON.parse(subRaw);
+          const port = subConfig.gateway?.port;
+          if (port) {
+            ports[id] = port;
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+  
+  return ports;
+}
 
 // 从配置的 allowFrom 读取用户 id，用于构建 session key
 
@@ -237,6 +281,7 @@ function readIdentityName(agentId: string, openclawDir: string, agentDir?: strin
   const candidates = [
     agentDir ? path.join(agentDir, "IDENTITY.md") : null,
     workspace ? path.join(workspace, "IDENTITY.md") : null,
+    path.join(openclawDir, `workspaces/${agentId}/IDENTITY.md`), // 正确的路径：workspaces (复数)
     path.join(openclawDir, `agents/${agentId}/agent/IDENTITY.md`),
     path.join(openclawDir, `workspace-${agentId}/IDENTITY.md`),
     // 只有 main agent 才 fallback 到默认 workspace
@@ -248,8 +293,14 @@ function readIdentityName(agentId: string, openclawDir: string, agentDir?: strin
       const content = fs.readFileSync(p, "utf-8");
       const match = content.match(/\*\*Name:\*\*\s*(.+)/);
       if (match) {
-        const name = match[1].trim();
-        if (name && !name.startsWith("_") && !name.startsWith("(")) return name;
+        let name = match[1].trim();
+        if (name && !name.startsWith("_") && !name.startsWith("(")) {
+          // 提取中文名称，去掉括号中的拼音或英文
+          // 例如："文墨 (WenMo)" -> "文墨"
+          // 例如："先知 (XianZhi) / Oracle" -> "先知"
+          const cleanName = name.split(/\s*[\(\/]/)[0].trim();
+          return cleanName || name;
+        }
       }
     } catch {}
   }
@@ -266,6 +317,9 @@ export async function GET() {
   try {
     const raw = fs.readFileSync(CONFIG_PATH, "utf-8");
     const config = JSON.parse(raw);
+    
+    // 读取端口配置
+    const agentPorts = readAgentPorts();
 
     // 提取 agents 信息
     const defaults = config.agents?.defaults || {};
@@ -346,25 +400,18 @@ export async function GET() {
     }
     const discordDmAllowFrom = channels.discord?.dm?.allowFrom || [];
 
-    // Agent 端口映射
-    const agentPortMap: Record<string, number> = {
-      "main": 18789,
-      "writer-agent": 3010,
-      "dev-agent": 3020,
-      "info-agent": 3030,
-      "image-agent": 3040,
-    };
-
     // 构建 agent 详情
     const agents = await Promise.all(agentList.map(async (agent: any) => {
       const id = agent.id;
       const instance = findAgentInstance(id);
       const openclawDir = instance?.path || OPENCLAW_HOME;
-      const identityName = readIdentityName(id, openclawDir, agent.agentDir, agent.workspace);
-      const name = identityName || agent.name || id;
+      // 优先使用配置文件中的 name，然后是 IDENTITY.md，最后是 id
+      const identityName = agent.name || readIdentityName(id, openclawDir, agent.agentDir, agent.workspace);
+      const name = identityName || id;
       const emoji = agent.identity?.emoji || "🤖";
       const model = normalizeModelRef(agent.model, defaultModel);
-      const port = agentPortMap[id] || 18789; // fallback to main gateway port
+      // 从端口配置文件读取端口，fallback 到主网关端口
+      const port = agentPorts[id] || 18789;
 
       // 查找绑定的平台
       const platforms: { name: string; accountId?: string; appId?: string; botOpenId?: string; botUserId?: string }[] = [];

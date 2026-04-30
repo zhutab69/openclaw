@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { OPENCLAW_HOME, getAllAgentsDirs } from "@/lib/openclaw-paths";
-const ACTIVE_GAP_MS = 2 * 60 * 1000; // 2 minutes — gaps longer than this count as idle
 
-// Server-side cache: 5 min TTL
+// Time thresholds for idle rank calculation
+const ACTIVE_GAP_MS = 2 * 60 * 1000;  // 2 minutes — gaps longer than this count as idle
+const CACHE_TTL_MS = 5 * 60 * 1000;   // 5 minutes — server-side cache TTL
+
+// Server-side cache
 let cache: { data: any; ts: number } | null = null;
-const CACHE_TTL = 5 * 60 * 1000;
 
 function buildIdleRankData() {
   const agentsDirs = getAllAgentsDirs();
@@ -90,7 +92,7 @@ function buildIdleRankData() {
 
 export async function GET() {
   try {
-    if (cache && Date.now() - cache.ts < CACHE_TTL) {
+    if (cache && Date.now() - cache.ts < CACHE_TTL_MS) {
       return NextResponse.json(cache.data);
     }
     const data = buildIdleRankData();

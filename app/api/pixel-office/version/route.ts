@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 const REPO = process.env.OPENCLAW_REPO || "openclaw/openclaw";
 
 // Server-side cache: 1h TTL
-let cache: { data: any; ts: number } | null = null;
-const CACHE_TTL = 60 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 60 * 1000;
 const REVALIDATE_SECONDS = 60 * 60;
+let cache: { data: any; ts: number } | null = null;
 
 async function fetchLatestRelease(forceLatest = false) {
   const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -29,7 +29,7 @@ async function fetchLatestRelease(forceLatest = false) {
 export async function GET(request: Request) {
   try {
     const forceLatest = new URL(request.url).searchParams.get("force") === "1";
-    if (!forceLatest && cache && Date.now() - cache.ts < CACHE_TTL) {
+    if (!forceLatest && cache && Date.now() - cache.ts < CACHE_TTL_MS) {
       return NextResponse.json(cache.data);
     }
     const data = await fetchLatestRelease(forceLatest);

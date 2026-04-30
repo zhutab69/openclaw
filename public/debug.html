@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>调试页面 - Agent 名称问题</title>
+    <style>
+        body {
+            font-family: 'Courier New', monospace;
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #00ff00;
+        }
+        h1 { color: #00ffff; }
+        h2 { color: #ffff00; margin-top: 30px; }
+        .section {
+            background: #000;
+            border: 1px solid #00ff00;
+            padding: 15px;
+            margin: 15px 0;
+            border-radius: 5px;
+        }
+        .error { color: #ff0000; }
+        .success { color: #00ff00; }
+        .warning { color: #ffff00; }
+        pre {
+            background: #0a0a0a;
+            padding: 10px;
+            border-left: 3px solid #00ff00;
+            overflow-x: auto;
+        }
+        button {
+            background: #00ff00;
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            margin: 5px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover {
+            background: #00ffff;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 10px 0;
+        }
+        th, td {
+            border: 1px solid #00ff00;
+            padding: 8px;
+            text-align: left;
+        }
+        th {
+            background: #003300;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 Agent 名称问题调试页面</h1>
+    
+    <div class="section">
+        <h2>1. API 原始数据</h2>
+        <button onclick="fetchApiData()">获取 API 数据</button>
+        <button onclick="clearServerCache()">清除服务端缓存</button>
+        <pre id="api-data">点击"获取 API 数据"按钮...</pre>
+    </div>
+
+    <div class="section">
+        <h2>2. Agent 名称对比表</h2>
+        <div id="agent-table">加载中...</div>
+    </div>
+
+    <div class="section">
+        <h2>3. 浏览器信息</h2>
+        <pre id="browser-info"></pre>
+    </div>
+
+    <div class="section">
+        <h2>4. 缓存状态</h2>
+        <button onclick="checkCache()">检查缓存</button>
+        <button onclick="clearAllCache()">清除所有缓存</button>
+        <pre id="cache-info">点击"检查缓存"按钮...</pre>
+    </div>
+
+    <div class="section">
+        <h2>5. 网络请求</h2>
+        <pre id="network-info"></pre>
+    </div>
+
+    <div class="section">
+        <h2>6. 诊断结果</h2>
+        <pre id="diagnosis"></pre>
+    </div>
+
+    <script>
+        // 显示浏览器信息
+        document.getElementById('browser-info').textContent = `
+User Agent: ${navigator.userAgent}
+Platform: ${navigator.platform}
+Language: ${navigator.language}
+Cookie Enabled: ${navigator.cookieEnabled}
+Online: ${navigator.onLine}
+Current URL: ${window.location.href}
+Current Time: ${new Date().toLocaleString('zh-CN')}
+        `.trim();
+
+        // 获取 API 数据
+        async function fetchApiData() {
+            const output = document.getElementById('api-data');
+            const tableDiv = document.getElementById('agent-table');
+            const diagnosis = document.getElementById('diagnosis');
+            
+            output.textContent = '正在获取数据...';
+            
+            try {
+                const startTime = performance.now();
+                const response = await fetch('/api/config', {
+                    cache: 'no-store',
+                    headers: {
+                        'Cache-Control': 'no-cache',
+                        'Pragma': 'no-cache'
+                    }
+                });
+                const endTime = performance.now();
+                
+                const data = await response.json();
+                
+                // 显示原始 JSON
+                output.textContent = JSON.stringify(data, null, 2);
+                
+                // 创建对比表
+                let tableHTML = '<table><tr><th>Agent ID</th><th>name 字段</th><th>emoji</th><th>port</th><th>状态</th></tr>';
+                let allCorrect = true;
+                
+                for (const agent of data.agents) {
+                    const isCorrect = agent.name && agent.name !== agent.id;
+                    const statusClass = isCorrect ? 'success' : 'error';
+                    const statusText = isCorrect ? '✓ 正确' : '✗ 错误 (name = id)';
+                    
+                    if (!isCorrect) allCorrect = false;
+                    
+                    tableHTML += `
+                        <tr>
+                            <td>${agent.id}</td>
+                            <td class="${statusClass}">${agent.name || '(空)'}</td>
+                            <td>${agent.emoji}</td>
+                            <td>${agent.port}</td>
+                            <td class="${statusClass}">${statusText}</td>
+                        </tr>
+                    `;
+                }
+                tableHTML += '</table>';
+                tableDiv.innerHTML = tableHTML;
+                
+                // 诊断结果
+                let diagText = `
+请求耗时: ${(endTime - startTime).toFixed(2)}ms
+响应状态: ${response.status} ${response.statusText}
+Content-Type: ${response.headers.get('Content-Type')}
+Cache-Control: ${response.headers.get('Cache-Control') || '(无)'}
+
+Agent 数量: ${data.agents.length}
+API 数据状态: ${allCorrect ? '✓ 所有名称正确' : '✗ 存在错误'}
+
+`;
+                
+                if (allCorrect) {
+                    diagText += `
+<span class="success">✓ API 返回的数据完全正确！</span>
+
+如果页面仍显示 "writer-agent" 等 ID：
+1. 这是浏览器缓存问题
+2. 按 Ctrl+Shift+R 硬刷新
+3. 或清除浏览器缓存后刷新
+4. 或使用无痕模式测试
+`;
+                } else {
+                    diagText += `
+<span class="error">✗ API 返回的数据有问题！</span>
+
+问题: name 字段等于 id，说明后端配置读取失败
+解决: 检查 openclaw.json 配置文件
+`;
+                }
+                
+                diagnosis.innerHTML = '<pre>' + diagText + '</pre>';
+                
+            } catch (error) {
+                output.textContent = `错误: ${error.message}\n\n${error.stack}`;
+                diagnosis.innerHTML = `<pre class="error">✗ 无法连接到 API\n\n错误: ${error.message}</pre>`;
+            }
+        }
+
+        // 清除服务端缓存
+        async function clearServerCache() {
+            try {
+                const response = await fetch('/api/clear-cache', { method: 'POST' });
+                const data = await response.json();
+                alert(data.success ? '✓ 服务端缓存已清除' : '✗ 清除失败');
+                if (data.success) {
+                    setTimeout(fetchApiData, 500);
+                }
+            } catch (error) {
+                alert('✗ 错误: ' + error.message);
+            }
+        }
+
+        // 检查缓存
+        async function checkCache() {
+            const output = document.getElementById('cache-info');
+            let info = '';
+            
+            // 检查 localStorage
+            info += 'localStorage:\n';
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                info += `  ${key}: ${localStorage.getItem(key).substring(0, 50)}...\n`;
+            }
+            
+            // 检查 sessionStorage
+            info += '\nsessionStorage:\n';
+            for (let i = 0; i < sessionStorage.length; i++) {
+                const key = sessionStorage.key(i);
+                info += `  ${key}: ${sessionStorage.getItem(key).substring(0, 50)}...\n`;
+            }
+            
+            // 检查 Cache API
+            if ('caches' in window) {
+                info += '\nCache API:\n';
+                const cacheNames = await caches.keys();
+                info += `  缓存数量: ${cacheNames.length}\n`;
+                for (const name of cacheNames) {
+                    info += `  - ${name}\n`;
+                }
+            }
+            
+            output.textContent = info || '(无缓存数据)';
+        }
+
+        // 清除所有缓存
+        async function clearAllCache() {
+            // 清除 localStorage
+            localStorage.clear();
+            
+            // 清除 sessionStorage
+            sessionStorage.clear();
+            
+            // 清除 Cache API
+            if ('caches' in window) {
+                const cacheNames = await caches.keys();
+                for (const name of cacheNames) {
+                    await caches.delete(name);
+                }
+            }
+            
+            alert('✓ 所有浏览器缓存已清除\n\n请按 Ctrl+Shift+R 硬刷新页面');
+        }
+
+        // 监控网络请求
+        const originalFetch = window.fetch;
+        window.fetch = function(...args) {
+            const url = args[0];
+            const startTime = performance.now();
+            
+            return originalFetch.apply(this, args).then(response => {
+                const endTime = performance.now();
+                const networkInfo = document.getElementById('network-info');
+                const info = `
+[${new Date().toLocaleTimeString()}] ${url}
+  状态: ${response.status}
+  耗时: ${(endTime - startTime).toFixed(2)}ms
+  类型: ${response.headers.get('Content-Type')}
+`;
+                networkInfo.textContent += info + '\n';
+                return response;
+            });
+        };
+
+        // 页面加载时自动获取数据
+        window.addEventListener('load', () => {
+            fetchApiData();
+            checkCache();
+        });
+    </script>
+</body>
+</html>

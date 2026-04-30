@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bot Review 缓存测试</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 20px;
+        }
+        h1 {
+            color: #60a5fa;
+            margin-bottom: 10px;
+        }
+        .agent {
+            padding: 12px;
+            margin: 8px 0;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .emoji {
+            font-size: 24px;
+        }
+        .name {
+            font-weight: 600;
+            color: #f1f5f9;
+        }
+        .id {
+            color: #94a3b8;
+            font-size: 14px;
+        }
+        .status {
+            margin-left: auto;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .status.ok {
+            background: #10b981;
+            color: white;
+        }
+        .status.error {
+            background: #ef4444;
+            color: white;
+        }
+        button {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            margin-right: 10px;
+        }
+        button:hover {
+            background: #2563eb;
+        }
+        .warning {
+            background: #fef3c7;
+            color: #92400e;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #f59e0b;
+        }
+        .success {
+            background: #d1fae5;
+            color: #065f46;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #10b981;
+        }
+        .code {
+            background: #0f172a;
+            padding: 12px;
+            border-radius: 6px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            margin: 10px 0;
+            border: 1px solid #334155;
+        }
+        .loading {
+            color: #94a3b8;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 Bot Review 缓存测试</h1>
+    
+    <div class="warning">
+        <strong>⚠️ 如果看到 "writer-agent" 而不是 "文墨"，说明浏览器缓存了旧代码</strong>
+        <div class="code">
+            解决方法：按 <strong>Ctrl + Shift + R</strong> (Windows) 或 <strong>Cmd + Shift + R</strong> (Mac)
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>API 数据测试</h2>
+        <p>直接从 <code>/api/config</code> 获取的数据（绕过前端代码）：</p>
+        <div id="api-result" class="loading">加载中...</div>
+    </div>
+
+    <div class="card">
+        <h2>清除缓存</h2>
+        <button onclick="clearCache()">清除服务端缓存</button>
+        <button onclick="location.reload(true)">强制刷新页面</button>
+        <button onclick="clearBrowserCache()">清除浏览器缓存</button>
+        <div id="cache-result" style="margin-top: 12px;"></div>
+    </div>
+
+    <div class="card">
+        <h2>诊断信息</h2>
+        <div class="code">
+            <div>当前时间: <span id="current-time"></span></div>
+            <div>页面 URL: <span id="page-url"></span></div>
+            <div>User Agent: <span id="user-agent"></span></div>
+        </div>
+    </div>
+
+    <script>
+        // 显示诊断信息
+        document.getElementById('current-time').textContent = new Date().toLocaleString('zh-CN');
+        document.getElementById('page-url').textContent = window.location.href;
+        document.getElementById('user-agent').textContent = navigator.userAgent;
+
+        // 获取 API 数据
+        async function fetchAgents() {
+            try {
+                const response = await fetch('/api/config', {
+                    cache: 'no-store',
+                    headers: {
+                        'Cache-Control': 'no-cache',
+                        'Pragma': 'no-cache'
+                    }
+                });
+                const data = await response.json();
+                
+                let html = '';
+                for (const agent of data.agents) {
+                    const isCorrect = agent.name !== agent.id;
+                    const statusClass = isCorrect ? 'ok' : 'error';
+                    const statusText = isCorrect ? '✓ 正确' : '✗ 错误';
+                    
+                    html += `
+                        <div class="agent">
+                            <span class="emoji">${agent.emoji}</span>
+                            <div>
+                                <div class="name">${agent.name}</div>
+                                <div class="id">ID: ${agent.id} | 端口: ${agent.port}</div>
+                            </div>
+                            <span class="status ${statusClass}">${statusText}</span>
+                        </div>
+                    `;
+                }
+                
+                document.getElementById('api-result').innerHTML = html;
+                
+                // 检查是否所有名称都正确
+                const allCorrect = data.agents.every(a => a.name !== a.id);
+                if (allCorrect) {
+                    const successDiv = document.createElement('div');
+                    successDiv.className = 'success';
+                    successDiv.innerHTML = '<strong>✓ API 数据正确！</strong><br>如果页面仍显示错误，请按 Ctrl+Shift+R 强制刷新';
+                    document.body.insertBefore(successDiv, document.body.firstChild);
+                }
+            } catch (error) {
+                document.getElementById('api-result').innerHTML = `<div class="status error">加载失败: ${error.message}</div>`;
+            }
+        }
+
+        // 清除服务端缓存
+        async function clearCache() {
+            const resultDiv = document.getElementById('cache-result');
+            resultDiv.textContent = '清除中...';
+            try {
+                const response = await fetch('/api/clear-cache', { method: 'POST' });
+                const data = await response.json();
+                if (data.success) {
+                    resultDiv.innerHTML = '<span style="color: #10b981;">✓ 服务端缓存已清除</span>';
+                    setTimeout(() => fetchAgents(), 500);
+                } else {
+                    resultDiv.innerHTML = '<span style="color: #ef4444;">✗ 清除失败</span>';
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `<span style="color: #ef4444;">✗ 错误: ${error.message}</span>`;
+            }
+        }
+
+        // 清除浏览器缓存
+        function clearBrowserCache() {
+            if ('caches' in window) {
+                caches.keys().then(names => {
+                    names.forEach(name => caches.delete(name));
+                });
+            }
+            localStorage.clear();
+            sessionStorage.clear();
+            alert('浏览器缓存已清除！\n\n请按 Ctrl+Shift+R 强制刷新页面');
+        }
+
+        // 页面加载时获取数据
+        fetchAgents();
+    </script>
+</body>
+</html>

@@ -1,9 +1,18 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { getOpenClawInstances } from "@/lib/openclaw-paths";
+import { getOpenClawInstances, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import net from "net";
 
-// 状态: working(2分钟内有assistant消息) / online(10分钟内) / idle(24小时内) / offline(超过24小时)
+// Agent state thresholds
+const AGENT_WORKING_THRESHOLD_MS = 2 * 60 * 1000      // 2 minutes - agent has recent assistant messages
+const AGENT_ONLINE_THRESHOLD_MS = 10 * 60 * 1000      // 10 minutes - agent is online
+const AGENT_OFFLINE_THRESHOLD_MS = 10 * 60 * 1000     // 10 minutes - agent is considered offline (统一为 10 分钟)
+const FILE_SCAN_RECENT_MS = 5 * 60 * 1000             // 5 minutes - scan recently modified files
+const FILE_SCAN_COUNT = 10                             // Number of recent files to scan
+const FILE_SCAN_LINES = 30                             // Number of lines to scan per file
+
+// 状态: working(2分钟内有assistant消息) / online(10分钟内) / offline(超过10分钟)
 type AgentState = "working" | "online" | "idle" | "offline";
 
 interface AgentStatus {
@@ -13,12 +22,85 @@ interface AgentStatus {
   lastActive: number | null;
 }
 
-function getAgentState(agentId: string, instanceName: string, agentsDir: string): AgentStatus {
+// 从各 sub-agent 的 openclaw.json 动态读取端口配置
+function readAgentPorts(): Record<string, number> {
+  const ports: Record<string, number> = { "main": 18789 };
+  
+  // 1. 尝试从 agent-ports.json 读取（向后兼容）
+  try {
+    const portsPath = path.join(OPENCLAW_HOME, "agent-ports.json");
+    if (fs.existsSync(portsPath)) {
+      const content = fs.readFileSync(portsPath, "utf-8");
+      return JSON.parse(content);
+    }
+  } catch {}
+  
+  // 2. 从主配置读取 agent 列表，再从各 sub-agent 配置读取端口
+  try {
+    const configPath = path.join(OPENCLAW_HOME, "openclaw.json");
+    const raw = fs.readFileSync(configPath, "utf-8");
+    const config = JSON.parse(raw);
+    const agentList = config.agents?.list || [];
+    const home = require("os").homedir();
+    
+    for (const agent of agentList) {
+      const id = agent.id;
+      if (id === "main") continue;
+      
+      // 从 agent id 提取 profile 名称（去掉 -agent 后缀）
+      const profile = id.endsWith("-agent") ? id.replace(/-agent$/, "") : id;
+      const subConfigPath = path.join(home, `.openclaw-${profile}`, "openclaw.json");
+      
+      try {
+        if (fs.existsSync(subConfigPath)) {
+          const subRaw = fs.readFileSync(subConfigPath, "utf-8");
+          const subConfig = JSON.parse(subRaw);
+          const port = subConfig.gateway?.port;
+          if (port) {
+            ports[id] = port;
+          }
+        }
+      } catch {}
+    }
+  } catch {}
+  
+  return ports;
+}
+
+// 检查端口是否在监听
+async function checkPort(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const timeout = setTimeout(() => {
+      socket.destroy();
+      resolve(false);
+    }, 1000);
+
+    socket.on("connect", () => {
+      clearTimeout(timeout);
+      socket.destroy();
+      resolve(true);
+    });
+
+    socket.on("error", () => {
+      clearTimeout(timeout);
+      resolve(false);
+    });
+
+    socket.connect(port, "127.0.0.1");
+  });
+}
+
+function getAgentState(agentId: string, instanceName: string, agentsDir: string, agentPorts: Record<string, number>): AgentStatus {
   const sessionsDir = path.join(agentsDir, agentId, "sessions");
   const now = Date.now();
   let lastActive: number | null = null;
   let lastAssistantTs: number | null = null;
 
+  // 首先检查端口是否在监听（快速判断 online 状态）
+  const port = agentPorts[agentId];
+  let isPortListening = false;
+  
   // 从 sessions.json 获取最近活跃时间
   try {
     const sessionsPath = path.join(sessionsDir, "sessions.json");
@@ -37,16 +119,16 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string)
       .filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."))
       .map(f => ({ name: f, mtime: fs.statSync(path.join(sessionsDir, f)).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, 10); // 增加到 10 个文件以提高检测准确性
+      .slice(0, FILE_SCAN_COUNT); // 检查最近的文件
 
     for (const file of files) {
-      // 改进：检查最近 5 分钟内修改过的文件（原来是 3 分钟）
-      if (now - file.mtime > 5 * 60 * 1000) continue;
+      // 检查最近修改过的文件
+      if (now - file.mtime > FILE_SCAN_RECENT_MS) continue;
 
       const content = fs.readFileSync(path.join(sessionsDir, file.name), "utf-8");
       const lines = content.trim().split("\n");
       // 从后往前扫描，找最近的活动
-      for (let i = lines.length - 1; i >= Math.max(0, lines.length - 30); i--) {
+      for (let i = lines.length - 1; i >= Math.max(0, lines.length - FILE_SCAN_LINES); i--) {
         try {
           const entry = JSON.parse(lines[i]);
           const timestamp = entry.timestamp ? new Date(entry.timestamp).getTime() : 0;
@@ -82,16 +164,17 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string)
   } catch {}
 
   let state: AgentState = "offline";
+  
+  // 如果有最近活跃时间，根据时间判断状态
   if (lastActive) {
     const diff = now - lastActive;
-    // 改进：如果 3 分钟内有 assistant 消息或 tool 调用，算作 working
-    if (lastAssistantTs && now - lastAssistantTs < 3 * 60 * 1000) {
+    // 如果最近有 assistant 消息或 tool 调用，算作 working
+    if (lastAssistantTs && now - lastAssistantTs < AGENT_WORKING_THRESHOLD_MS) {
       state = "working";
-    } else if (diff < 10 * 60 * 1000) {
+    } else if (diff < AGENT_ONLINE_THRESHOLD_MS) {
       state = "online";
-    } else if (diff < 24 * 60 * 60 * 1000) {
-      state = "idle";
     }
+    // 超过 10 分钟就是 offline（不再使用 idle 状态）
   }
 
   return { agentId, instanceName, state, lastActive };
@@ -100,7 +183,22 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string)
 export async function GET() {
   try {
     const instances = getOpenClawInstances();
+    const agentPorts = readAgentPorts();
     const allStatuses: AgentStatus[] = [];
+
+    // 首先检查所有端口状态（并行）
+    const portChecks = new Map<string, boolean>();
+    const portCheckPromises: Promise<void>[] = [];
+    
+    for (const [agentId, port] of Object.entries(agentPorts)) {
+      portCheckPromises.push(
+        checkPort(port).then(isListening => {
+          portChecks.set(agentId, isListening);
+        })
+      );
+    }
+    
+    await Promise.all(portCheckPromises);
 
     // 遍历所有 OpenClaw 实例
     for (const instance of instances) {
@@ -115,8 +213,17 @@ export async function GET() {
         continue; // Skip this instance if agents directory doesn't exist
       }
 
-      const statuses = agentIds.map(id => getAgentState(id, instance.name, agentsDir));
-      allStatuses.push(...statuses);
+      for (const agentId of agentIds) {
+        const status = getAgentState(agentId, instance.name, agentsDir, agentPorts);
+        
+        // 如果端口在监听但状态是 offline，改为 online
+        if (portChecks.get(agentId) && status.state === "offline") {
+          status.state = "online";
+          status.lastActive = Date.now();
+        }
+        
+        allStatuses.push(status);
+      }
     }
 
     return NextResponse.json({ statuses: allStatuses });

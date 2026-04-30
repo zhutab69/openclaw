@@ -6,14 +6,22 @@ import { getOpenClawInstances } from '@/lib/openclaw-paths'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-const SESSION_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000
+
+// Time thresholds for session and activity tracking
+const SESSION_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000  // 7 days
 const MAX_PARENT_SESSIONS_TO_PARSE = 40
-const ORPHAN_FALLBACK_WINDOW_MS = 15 * 60 * 1000
-const SUBAGENT_MAX_ACTIVE_MS = 30 * 60 * 1000
+const ORPHAN_FALLBACK_WINDOW_MS = 15 * 60 * 1000     // 15 minutes
+const SUBAGENT_MAX_ACTIVE_MS = 30 * 60 * 1000        // 30 minutes
 const SUBAGENT_ACTIVITY_EVENT_LIMIT = 6
 const SUBAGENT_ACTIVITY_TEXT_MAX_LEN = 80
 
+// Agent state thresholds
+const AGENT_WORKING_THRESHOLD_MS = 2 * 60 * 1000     // 2 minutes - agent is actively working
+const AGENT_OFFLINE_THRESHOLD_MS = 10 * 60 * 1000    // 10 minutes - agent is considered offline
+const CRON_RECENTLY_UPDATED_MS = 2 * 60 * 1000       // 2 minutes - cron job recently updated
+
 type SessionsIndex = Record<string, { sessionId?: string; updatedAt?: number }>
+
 type CronStoreJob = {
   id: string
   agentId?: string
@@ -78,18 +86,68 @@ type AgentConfigEntry = {
   identity?: { emoji?: string }
 }
 
-async function loadAgentList(config: any, agentsDir: string): Promise<AgentConfigEntry[]> {
+// 从 IDENTITY.md 读取机器人名字
+function readIdentityName(agentId: string, openclawDir: string, agentDir?: string, workspace?: string): string | null {
+  const candidates = [
+    agentDir ? path.join(agentDir, "IDENTITY.md") : null,
+    workspace ? path.join(workspace, "IDENTITY.md") : null,
+    path.join(openclawDir, `workspaces/${agentId}/IDENTITY.md`), // 正确的路径：workspaces (复数)
+    path.join(openclawDir, `agents/${agentId}/agent/IDENTITY.md`),
+    path.join(openclawDir, `workspace-${agentId}/IDENTITY.md`),
+    // 只有 main agent 才 fallback 到默认 workspace
+    agentId === "main" ? path.join(openclawDir, `workspace/IDENTITY.md`) : null,
+  ].filter(Boolean) as string[];
+
+  for (const p of candidates) {
+    try {
+      if (!existsSync(p)) continue;
+      const content = require('fs').readFileSync(p, "utf-8");
+      const match = content.match(/\*\*Name:\*\*\s*(.+)/);
+      if (match) {
+        let name = match[1].trim();
+        if (name && !name.startsWith("_") && !name.startsWith("(")) {
+          // 提取中文名称，去掉括号中的拼音或英文
+          // 例如："文墨 (WenMo)" -> "文墨"
+          // 例如："先知 (XianZhi) / Oracle" -> "先知"
+          const cleanName = name.split(/\s*[\(\/]/)[0].trim();
+          return cleanName || name;
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function loadAgentList(config: any, agentsDir: string, openclawDir: string): Promise<AgentConfigEntry[]> {
   const configured = Array.isArray(config?.agents?.list)
     ? config.agents.list.filter((agent: any) => agent && typeof agent.id === 'string' && agent.id)
     : []
-  if (configured.length > 0) return configured
+  
+  // 如果有配置的 agent 列表，增强它们的名称信息
+  if (configured.length > 0) {
+    return configured.map((agent: any) => {
+      // 优先使用配置中的 name，然后是 IDENTITY.md，最后是 id
+      const identityName = readIdentityName(agent.id, openclawDir, agent.agentDir, agent.workspace);
+      return {
+        ...agent,
+        name: agent.name || identityName || agent.id
+      };
+    });
+  }
 
   try {
     if (!existsSync(agentsDir)) return []
     const dirs = await fs.readdir(agentsDir, { withFileTypes: true })
     return dirs
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-      .map((entry) => ({ id: entry.name }))
+      .map((entry) => {
+        const agentId = entry.name;
+        const identityName = readIdentityName(agentId, openclawDir);
+        return {
+          id: agentId,
+          name: identityName || agentId
+        };
+      })
   } catch {
     return []
   }
@@ -315,7 +373,7 @@ function inferCronStatusFromTranscript(lines: string[], updatedAt: number): {
     }
   }
 
-  const recentlyUpdated = updatedAt > 0 && Date.now() - updatedAt <= 2 * 60 * 1000
+  const recentlyUpdated = updatedAt > 0 && Date.now() - updatedAt <= CRON_RECENTLY_UPDATED_MS
   if (sawToolUseWithoutResult || recentlyUpdated) {
     return {
       isRunning: true,
@@ -402,7 +460,35 @@ async function parseSubagentActivityEvents(
 ): Promise<SubagentActivityEvent[]> {
   const sessionId = resolveSubagentSessionId(childSessionKey, sessionsIndex)
   if (!sessionId) return []
-  const transcriptPath = path.join(agentSessionsDir, `${sessionId}.jsonl`)
+  
+  // 先在当前实例中查找
+  let transcriptPath = path.join(agentSessionsDir, `${sessionId}.jsonl`)
+  
+  // 如果当前实例没有，跨实例查找（独立 profile 模式下 session 在各自实例中）
+  if (!existsSync(transcriptPath)) {
+    // 从 childSessionKey 提取 agentId（格式: agent:<agentId>:subagent:<sessionId>）
+    const agentIdMatch = childSessionKey.match(/^agent:([^:]+):/)
+    if (agentIdMatch) {
+      const targetAgentId = agentIdMatch[1]
+      const profile = targetAgentId.endsWith('-agent') ? targetAgentId.replace(/-agent$/, '') : targetAgentId
+      const home = require('os').homedir()
+      
+      // 在目标 agent 的独立实例中查找
+      const crossInstancePaths = [
+        path.join(home, `.openclaw-${profile}`, 'agents', targetAgentId, 'sessions', `${sessionId}.jsonl`),
+        path.join(home, `.openclaw-${profile}`, 'agents', 'main', 'sessions', `${sessionId}.jsonl`),
+        path.join(home, '.openclaw', 'agents', targetAgentId, 'sessions', `${sessionId}.jsonl`),
+      ]
+      
+      for (const p of crossInstancePaths) {
+        if (existsSync(p)) {
+          transcriptPath = p
+          break
+        }
+      }
+    }
+  }
+  
   if (!existsSync(transcriptPath)) return []
 
   try {
@@ -721,7 +807,7 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
  * 新增函数：检测 agent 自身的直接任务（非通过 spawn 创建的任务）
  * 扫描最近的 session 文件，查找不是 subagent session 的活动
  */
-const DIRECT_TASK_WINDOW_MS = 5 * 60 * 1000
+const DIRECT_TASK_WINDOW_MS = 30 * 60 * 1000
 
 async function parseDirectTasks(
   agentSessionsDir: string,
@@ -757,7 +843,7 @@ async function parseDirectTasks(
       
       const updatedAt = typeof meta.updatedAt === 'number' ? meta.updatedAt : 0
       
-      // 只看最近 5 分钟内活跃的 sessions
+      // 只看最近 30 分钟内活跃的 sessions
       if (updatedAt > 0 && updatedAt >= cutoff) {
         recentSessions.push({
           sessionKey,
@@ -782,11 +868,12 @@ async function parseDirectTasks(
         // 检查是否有最近的活动（assistant 消息或 tool 调用）
         let hasRecentActivity = false
         let lastActivityAt = 0
-        let taskLabel = 'Direct Task'
+        let taskLabel = ''
+        let firstUserMessage = ''
         const activityEvents: SubagentActivityEvent[] = []
         
         // 从后往前扫描最近的消息
-        for (let i = lines.length - 1; i >= Math.max(0, lines.length - 20); i--) {
+        for (let i = lines.length - 1; i >= Math.max(0, lines.length - 50); i--) {
           try {
             const record = JSON.parse(lines[i])
             const at = parseRecordTimestamp(record)
@@ -801,14 +888,13 @@ async function parseDirectTasks(
                 const role = typeof msg.role === 'string' ? msg.role : ''
                 const blocks = Array.isArray(msg.content) ? msg.content : []
                 
-                // 从 user 消息提取任务描述
-                if (role === 'user' && activityEvents.length === 0) {
+                // 从 user 消息提取任务描述（记录第一个遇到的，因为是从后往前扫描）
+                if (role === 'user') {
                   for (const block of blocks) {
                     if (block?.type === 'text' && typeof block.text === 'string') {
                       const normalized = normalizeActivityText(block.text)
-                      if (normalized) {
-                        taskLabel = normalized
-                        break
+                      if (normalized && !firstUserMessage) {
+                        firstUserMessage = normalized
                       }
                     }
                   }
@@ -823,7 +909,7 @@ async function parseDirectTasks(
                     if ((b.type === 'toolCall' || b.type === 'tool_use') && typeof b.name === 'string') {
                       activityEvents.push({
                         key: `${record.id || i}:tool:${b.id || ''}`,
-                        text: `tool: ${b.name}`,
+                        text: `🔧 ${b.name}`,
                         at
                       })
                     } else if (b.type === 'text') {
@@ -837,6 +923,19 @@ async function parseDirectTasks(
                       }
                     }
                   }
+                } else if (role === 'toolResult') {
+                  const toolName = typeof msg.toolName === 'string' ? msg.toolName.trim() : ''
+                  const details = isPlainObject(msg.details) ? msg.details : null
+                  const status = typeof details?.status === 'string' ? details.status : ''
+                  
+                  if (toolName) {
+                    const statusEmoji = status.toLowerCase() === 'error' ? '❌' : '✅'
+                    activityEvents.push({
+                      key: `${record.id || i}:result`,
+                      text: `${statusEmoji} ${toolName}`,
+                      at
+                    })
+                  }
                 }
               }
             }
@@ -844,13 +943,24 @@ async function parseDirectTasks(
         }
         
         if (hasRecentActivity) {
-          // 去重并限制数量
-          activityEvents.sort((a, b) => b.at - a.at)
-          const uniqueEvents = activityEvents.slice(0, SUBAGENT_ACTIVITY_EVENT_LIMIT)
+          // 去重并限制数量，按时间正序（最旧的在前，最新的在后）
+          activityEvents.sort((a, b) => a.at - b.at)
+          const seen = new Set<string>()
+          const uniqueEvents: SubagentActivityEvent[] = []
+          
+          for (const event of activityEvents) {
+            if (!seen.has(event.text) && uniqueEvents.length < SUBAGENT_ACTIVITY_EVENT_LIMIT) {
+              seen.add(event.text)
+              uniqueEvents.push(event)
+            }
+          }
+          
+          // 任务标签优先级：firstUserMessage > 最新活动事件 > 默认
+          const finalLabel = firstUserMessage || (uniqueEvents.length > 0 ? uniqueEvents[uniqueEvents.length - 1].text : 'Active Task')
           
           directTasks.push({
             toolId: `direct:${session.sessionId}`,
-            label: taskLabel,
+            label: finalLabel,
             sessionKey: session.sessionKey,
             activityEvents: uniqueEvents.length > 0 ? uniqueEvents : undefined
           })
@@ -951,15 +1061,15 @@ export async function GET() {
       const openclawHome = instance.path;
 
       if (!existsSync(configPath)) {
-        continue; // Skip this instance if config doesn't exist
+        continue;
       }
 
       const configContent = await fs.readFile(configPath, 'utf8')
       const config = parseJsonText(configContent)
 
-      const agentList = await loadAgentList(config, agentsDir)
+      const agentList = await loadAgentList(config, agentsDir, openclawHome)
       if (agentList.length === 0) {
-        continue; // Skip this instance if no agents
+        continue;
       }
 
       const now = Date.now()
@@ -981,17 +1091,15 @@ export async function GET() {
                   lastActive = stat.mtimeMs
                 }
               }
-            } catch {
-              // Ignore
-            }
+            } catch {}
           }
         }
 
         let state: 'idle' | 'working' | 'waiting' | 'offline'
         const timeDiff = now - lastActive
-        if (lastActive === 0 || timeDiff > 10 * 60 * 1000) {
+        if (lastActive === 0 || timeDiff > AGENT_OFFLINE_THRESHOLD_MS) {
           state = 'offline'
-        } else if (timeDiff <= 2 * 60 * 1000) {
+        } else if (timeDiff <= AGENT_WORKING_THRESHOLD_MS) {
           state = 'working'
         } else {
           state = 'idle'
@@ -1027,19 +1135,46 @@ export async function GET() {
     console.error('Error reading agent activity:', error)
   }
 
-  // 按 agentId 去重：同一个 agent 可能在多个实例中存在，保留最近活跃的
-  // 如果活跃时间相同，优先保留有自定义名字的（非 agentId 本身）
+  // 按 agentId 去重：同一个 agent 可能在多个实例中存在
+  // 优先级：working > idle > offline，同状态下选 lastActive 更新的
+  const stateRank: Record<string, number> = { working: 3, waiting: 2, idle: 1, offline: 0 };
   const deduped = new Map<string, AgentActivity>();
   for (const agent of allAgents) {
     const existing = deduped.get(agent.agentId);
     if (!existing) {
       deduped.set(agent.agentId, agent);
     } else {
-      const existingHasName = existing.name !== existing.agentId;
-      const newHasName = agent.name !== agent.agentId;
-      // Prefer the one with a custom name; if both have names, prefer more recent
-      if ((!existingHasName && newHasName) || agent.lastActive > existing.lastActive) {
-        deduped.set(agent.agentId, agent);
+      const existingRank = stateRank[existing.state] ?? 0;
+      const newRank = stateRank[agent.state] ?? 0;
+      
+      // 选择状态更好的；同状态下选 lastActive 更新的
+      let replace = false;
+      if (newRank > existingRank) {
+        replace = true;
+      } else if (newRank === existingRank && agent.lastActive > existing.lastActive) {
+        replace = true;
+      } else if (newRank === existingRank && agent.lastActive === existing.lastActive) {
+        // 同状态同时间，优先有自定义名字的
+        const existingHasName = existing.name !== existing.agentId;
+        const newHasName = agent.name !== agent.agentId;
+        if (!existingHasName && newHasName) replace = true;
+      }
+      
+      if (replace) {
+        // 合并 subagents 和 cronJobs（保留两边的数据）
+        const mergedSubs = [...(existing.subagents || []), ...(agent.subagents || [])];
+        const mergedCrons = [...(existing.cronJobs || []), ...(agent.cronJobs || [])];
+        deduped.set(agent.agentId, {
+          ...agent,
+          subagents: mergedSubs.length > 0 ? mergedSubs : undefined,
+          cronJobs: mergedCrons.length > 0 ? mergedCrons : undefined,
+        });
+      } else {
+        // 即使不替换，也合并 subagents 和 cronJobs
+        const mergedSubs = [...(existing.subagents || []), ...(agent.subagents || [])];
+        const mergedCrons = [...(existing.cronJobs || []), ...(agent.cronJobs || [])];
+        existing.subagents = mergedSubs.length > 0 ? mergedSubs : undefined;
+        existing.cronJobs = mergedCrons.length > 0 ? mergedCrons : undefined;
       }
     }
   }
