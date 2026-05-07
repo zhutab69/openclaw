@@ -340,7 +340,7 @@ function MiniSparkline({ data, width = 120, height = 24, color: fixedColor }: { 
 function AgentStatusBadge({ state, t }: { state?: string; t: TFunc }) {
   const config: Record<string, { dot: string; text: string; color: string; pulse?: boolean }> = {
     working: { dot: "bg-green-400", text: t("agent.status.working"), color: "text-green-400", pulse: true },
-    online: { dot: "bg-green-400", text: t("agent.status.online"), color: "text-green-400" },
+    online: { dot: "bg-blue-400", text: t("agent.status.online"), color: "text-blue-400" },
     idle: { dot: "bg-yellow-400", text: t("agent.status.idle"), color: "text-yellow-400" },
     offline: { dot: "bg-red-400", text: t("agent.status.offline"), color: "text-red-400" },
   };

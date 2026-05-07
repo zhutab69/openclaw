@@ -12,7 +12,7 @@ export interface AgentActivity {
   agentId: string
   name: string
   emoji: string
-  state: 'idle' | 'working' | 'waiting' | 'offline'
+  state: 'idle' | 'working' | 'waiting' | 'online' | 'offline'
   currentTool?: string
   toolStatus?: string
   lastActive: number

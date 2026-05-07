@@ -292,7 +292,7 @@ async function checkModelAlerts(config: AlertConfig) {
   for (const {provider, id} of allModels) {
     try {
       const testStart = Date.now();
-      const testResp = await fetch("http://localhost:3000/api/test-model", {
+      const testResp = await fetch("http://localhost:8900/api/test-model", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({provider, modelId: id}),

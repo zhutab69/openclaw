@@ -90,7 +90,7 @@ interface AgentActivityData {
   agentId: string;
   name: string;
   emoji: string;
-  state: "idle" | "working" | "waiting" | "offline";
+  state: "idle" | "working" | "waiting" | "online" | "offline";
   lastActive: number;
   subagents?: SubagentInfo[];
   cronJobs?: Array<{
@@ -520,20 +520,36 @@ export default function Home() {
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [refreshInterval, fetchData]);
 
-  // Agent 状态轮询 (30秒)
+  // Agent 状态轮询 (30秒) - 合并 agent-status（端口检查）和 agent-activity（session 活跃度）
+  // agent-activity 提供更精确的状态（working/idle/offline），agent-status 提供端口存活检查（online/offline）
   useEffect(() => {
     const fetchStatus = () => {
-      fetch("/api/agent-status")
-        .then(r => r.json())
-        .then(d => {
-          if (d.statuses) {
-            const map: Record<string, string> = {};
-            for (const s of d.statuses) map[s.agentId] = s.state;
-            setAgentStates(map);
-            cachedHomeAgentStates = map;
+      Promise.all([
+        fetch("/api/agent-status").then(r => r.json()).catch(() => ({ statuses: [] })),
+        fetch("/api/agent-activity", { cache: "no-store" }).then(r => r.json()).catch(() => ({ agents: [] })),
+      ]).then(([statusData, activityData]) => {
+        const map: Record<string, string> = {};
+        
+        // 先用 agent-status 的端口检查结果
+        for (const s of (statusData.statuses || [])) {
+          map[s.agentId] = s.state;
+        }
+        
+        // 再用 agent-activity 的精确状态覆盖（working > idle > online > offline）
+        const rank: Record<string, number> = { working: 4, idle: 3, online: 2, offline: 1 };
+        for (const a of (activityData.agents || [])) {
+          const current = map[a.agentId];
+          const currentRank = rank[current] || 0;
+          const newRank = rank[a.state] || 0;
+          // activity 的 working/idle 比 status 的 online 更精确
+          if (newRank > currentRank || (a.state !== 'offline' && current === 'online')) {
+            map[a.agentId] = a.state;
           }
-        })
-        .catch(() => {});
+        }
+        
+        setAgentStates(map);
+        cachedHomeAgentStates = map;
+      });
     };
     fetchStatus();
     const timer = setInterval(fetchStatus, 30000);

@@ -71,7 +71,7 @@ export interface AgentActivity {
   instanceName: string  // 新增：实例名称
   name: string
   emoji: string
-  state: 'idle' | 'working' | 'waiting' | 'offline'
+  state: 'idle' | 'working' | 'waiting' | 'online' | 'offline'
   currentTool?: string
   toolStatus?: string
   lastActive: number
@@ -1095,7 +1095,7 @@ export async function GET() {
           }
         }
 
-        let state: 'idle' | 'working' | 'waiting' | 'offline'
+        let state: 'idle' | 'working' | 'waiting' | 'online' | 'offline'
         const timeDiff = now - lastActive
         if (lastActive === 0 || timeDiff > AGENT_OFFLINE_THRESHOLD_MS) {
           state = 'offline'
