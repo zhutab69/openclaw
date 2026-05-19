@@ -86,19 +86,42 @@ export function getOpenClawInstance(instanceName: string): OpenClawInstance | nu
 }
 
 /**
- * Find which instance contains a specific agent
+ * Find which instance contains a specific agent.
+ * If the agent exists in multiple instances, returns the one with the most
+ * recently updated session data (based on sessions directory mtime).
  */
 export function findAgentInstance(agentId: string): OpenClawInstance | null {
   const instances = getOpenClawInstances();
+  const candidates: Array<{ instance: OpenClawInstance; mtime: number }> = [];
   
   for (const instance of instances) {
     const agentPath = path.join(instance.agentsDir, agentId);
-    if (fs.existsSync(agentPath)) {
-      return instance;
-    }
+    if (!fs.existsSync(agentPath)) continue;
+    
+    // Find the most recent session file mtime in this instance
+    const sessionsDir = path.join(agentPath, 'sessions');
+    let latestMtime = 0;
+    try {
+      if (fs.existsSync(sessionsDir)) {
+        const files = fs.readdirSync(sessionsDir);
+        for (const f of files) {
+          if (!f.endsWith('.jsonl') || f.includes('.deleted.')) continue;
+          try {
+            const stat = fs.statSync(path.join(sessionsDir, f));
+            if (stat.mtimeMs > latestMtime) latestMtime = stat.mtimeMs;
+          } catch {}
+        }
+      }
+    } catch {}
+    
+    candidates.push({ instance, mtime: latestMtime });
   }
   
-  return null;
+  if (candidates.length === 0) return null;
+  
+  // Sort by mtime desc (most recent first)
+  candidates.sort((a, b) => b.mtime - a.mtime);
+  return candidates[0].instance;
 }
 
 // Legacy exports for backward compatibility (use first available instance)
