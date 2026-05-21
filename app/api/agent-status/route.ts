@@ -48,7 +48,7 @@ function readAgentPorts(): Record<string, number> {
       if (id === "main") continue;
       
       // 从 agent id 提取 profile 名称（去掉 -agent 后缀）
-      const profile = ({"info-agent":"infoer","image-agent":"imager"} as Record<string,string>)[id] || (id.endsWith("-agent") ? id.replace(/-agent$/, "") : id);
+      const profile = agent.profile || (id.endsWith("-agent") ? id.replace(/-agent$/, "") : id);
       const subConfigPath = path.join(home, `.openclaw-${profile}`, "openclaw.json");
       
       try {
