@@ -46,9 +46,10 @@ function readAgentPorts(): Record<string, number> {
     for (const agent of agentList) {
       const id = agent.id;
       if (id === "main") continue;
+      const profileMap: Record<string,string> = (() => { try { return JSON.parse(require("fs").readFileSync(path.join(home, ".openclaw", "agent-profiles.json"), "utf-8")); } catch { return {}; } })();
       
       // 从 agent id 提取 profile 名称（去掉 -agent 后缀）
-      const profile = agent.profile || (id.endsWith("-agent") ? id.replace(/-agent$/, "") : id);
+      const profile = (profileMap[id] || (id.endsWith("-agent") ? id.replace(/-agent$/, "") : id));
       const subConfigPath = path.join(home, `.openclaw-${profile}`, "openclaw.json");
       
       try {
