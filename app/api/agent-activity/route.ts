@@ -470,7 +470,7 @@ async function parseSubagentActivityEvents(
     const agentIdMatch = childSessionKey.match(/^agent:([^:]+):/)
     if (agentIdMatch) {
       const targetAgentId = agentIdMatch[1]
-      const profile = targetAgentId.endsWith('-agent') ? targetAgentId.replace(/-agent$/, '') : targetAgentId
+      const profile = ({'info-agent':'infoer','image-agent':'imager'} as Record<string,string>)[targetAgentId] || (targetAgentId.endsWith('-agent') ? targetAgentId.replace(/-agent$/, '') : targetAgentId)
       const home = require('os').homedir()
       
       // 在目标 agent 的独立实例中查找
