@@ -691,7 +691,7 @@ export default function RDCouncilPage() {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text)]">R&D Council</h1>
+            <h1 className="text-2xl font-bold text-[var(--text)]">{t("rdc.title")}</h1>
             <p className="text-sm text-[var(--text-muted)] mt-1">
               {t("rdc.description")}
             </p>

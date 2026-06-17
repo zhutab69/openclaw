@@ -44,7 +44,8 @@ const Button: React.FC<{
   isLoading: boolean;
   onClick: () => void;
   disabled: boolean;
-}> = ({ config, isLoading, onClick, disabled }) => {
+  label?: string;
+}> = ({ config, isLoading, onClick, disabled, label }) => {
   return (
     <button
       type="button"
@@ -64,7 +65,7 @@ const Button: React.FC<{
       ) : (
         config.icon
       )}
-      {config.label}
+      {label ?? config.label}
     </button>
   );
 };
@@ -182,7 +183,7 @@ export default function SelfImprovementPage() {
         {/* Header */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border)] pb-6">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text)]">Self-Improvement Protocol</h1>
+            <h1 className="text-2xl font-bold text-[var(--text)]">{t("selfImprovement.title")}</h1>
             <p className="text-sm text-[var(--text-muted)] mt-1">
               {t("selfImprovement.subtitle")}
             </p>
@@ -252,10 +253,11 @@ export default function SelfImprovementPage() {
                   isLoading={Boolean(isLoading[cmd.id])}
                   onClick={() => executeCommand(cmd)}
                   disabled={false}
+                  label={t(`si.cmd.${cmd.id}.label`)}
                 />
-                <p className="text-xs text-[var(--text-muted)] leading-snug">{cmd.description}</p>
+                <p className="text-xs text-[var(--text-muted)] leading-snug">{t(`si.cmd.${cmd.id}.desc`)}</p>
                 {cmd.sideEffect !== 'none' ? (
-                  <p className="text-[10px] uppercase tracking-wide text-amber-500">Requires confirmation</p>
+                  <p className="text-[10px] uppercase tracking-wide text-amber-500">{t("selfImprovement.requiresConfirmation")}</p>
                 ) : null}
               </div>
             ))}
@@ -291,7 +293,7 @@ export default function SelfImprovementPage() {
 
         {/* Footer */}
         <footer className="pt-6 border-t border-[var(--border)] text-center text-xs text-[var(--text-muted)]">
-          <p>Self-Improvement Dashboard &copy; {new Date().getFullYear()}</p>
+          <p>{t("selfImprovement.footer")} &copy; {new Date().getFullYear()}</p>
           <Link href="/" className="text-[var(--accent)] hover:underline mt-2 inline-block">
             ← {t("common.backHome")}
           </Link>
