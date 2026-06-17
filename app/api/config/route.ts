@@ -4,6 +4,7 @@ import path from "path";
 import { getConfigCache, setConfigCache } from "@/lib/config-cache";
 import { getOpenClawInstances, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents, getAgentSessionsPath, findAgentInstance } from "@/lib/openclaw-paths";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
+import { readLockedByDay } from "@/lib/openclaw-stats";
 
 const CACHE_TTL_MS = 30_000;
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
@@ -163,16 +164,37 @@ function getAgentSessionStatus(agentId: string): SessionStatus {
   }
   
   result.sessionCount = sessionKeys.size || files.length; // 降级为文件数
+
+  // 合并 lockedByDay（已删除 session 文件的历史），让 7 天折线图在文件被裁剪后仍显示历史，
+  // 避免"只剩当天一个点 → 一条直线"。locked 与当前文件集互斥，不重复计数。
+  const lockedSums: Record<string, number> = {};   // date -> locked tokens
+  const lockedRtSum: Record<string, number> = {};  // date -> locked 响应时间总和
+  const lockedRtCount: Record<string, number> = {}; // date -> locked 响应次数
+  try {
+    const locked = readLockedByDay(path.join(instance.agentsDir, agentId));
+    for (const d of weekDates) {
+      const agg = locked[d];
+      if (agg) {
+        lockedSums[d] = (agg.input || 0) + (agg.output || 0);
+        lockedRtSum[d] = agg.rtSum || 0;
+        lockedRtCount[d] = agg.rtCount || 0;
+      }
+    }
+  } catch { /* no rollup */ }
+
   const todayTimes = dailyResponseTimes[today] || [];
   if (todayTimes.length > 0) {
     result.todayAvgResponseMs = Math.round(todayTimes.reduce((a, b) => a + b, 0) / todayTimes.length);
   }
   result.weeklyResponseMs = weekDates.map(d => {
-    const times = dailyResponseTimes[d];
-    if (!times || times.length === 0) return 0;
-    return Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+    const times = dailyResponseTimes[d] || [];
+    const liveSum = times.reduce((a, b) => a + b, 0);
+    const liveCount = times.length;
+    const sum = liveSum + (lockedRtSum[d] || 0);
+    const count = liveCount + (lockedRtCount[d] || 0);
+    return count > 0 ? Math.round(sum / count) : 0;
   });
-  result.weeklyTokens = weekDates.map(d => dailyTokens[d] || 0);
+  result.weeklyTokens = weekDates.map(d => (dailyTokens[d] || 0) + (lockedSums[d] || 0));
   return result;
 }
 

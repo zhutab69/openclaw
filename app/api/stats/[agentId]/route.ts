@@ -2,27 +2,28 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { findAgentInstance } from "@/lib/openclaw-paths";
+import {
+  ByDay,
+  mergeDay,
+  emptyDay,
+  readLockedByDay,
+  byDayToDailyStats,
+  aggregateWeeklyMonthly,
+} from "@/lib/openclaw-stats";
 
-interface DayStat {
-  date: string; // YYYY-MM-DD
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  messageCount: number;
-  avgResponseMs: number;
-  responseTimes: number[]; // internal, stripped before response
-}
-
-function parseSessions(agentId: string, agentsDir: string): Omit<DayStat, "responseTimes">[] {
+/**
+ * 解析当前存在的 session 文件 → ByDay（逐日 token / 消息 / 响应时间）。
+ * 历史（已删除文件）由 stats-daily.json 的 lockedByDay 提供，二者互斥合并。
+ */
+function parsePresentSessions(agentId: string, agentsDir: string): ByDay {
   const sessionsDir = path.join(agentsDir, agentId, "sessions");
-  const dayMap: Record<string, DayStat> = {};
+  const byDay: ByDay = {};
 
-  // Find all JSONL files (skip deleted ones)
   let files: string[];
   try {
-    files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
+    files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted.") && !f.includes(".trajectory."));
   } catch {
-    return [];
+    return byDay;
   }
 
   for (const file of files) {
@@ -33,117 +34,71 @@ function parseSessions(agentId: string, agentsDir: string): Omit<DayStat, "respo
     } catch { continue; }
 
     const lines = content.trim().split("\n");
-    // Collect messages for response time calculation
     const messages: { role: string; ts: string; stopReason?: string }[] = [];
 
     for (const line of lines) {
       let entry: any;
       try { entry = JSON.parse(line); } catch { continue; }
-
       if (entry.type !== "message") continue;
       const msg = entry.message;
       if (!msg || !entry.timestamp) continue;
 
       const ts = entry.timestamp;
-      const date = ts.slice(0, 10); // YYYY-MM-DD from ISO string
-
+      const date = ts.slice(0, 10);
       messages.push({ role: msg.role, ts, stopReason: msg.stopReason });
 
       if (msg.role === "assistant" && msg.usage) {
-        if (!dayMap[date]) {
-          dayMap[date] = { date, inputTokens: 0, outputTokens: 0, totalTokens: 0, messageCount: 0, avgResponseMs: 0, responseTimes: [] };
-        }
-        const day = dayMap[date];
-        day.inputTokens += msg.usage.input || 0;
-        day.outputTokens += msg.usage.output || 0;
-        day.totalTokens += msg.usage.totalTokens || 0;
-        day.messageCount += 1;
+        const d = byDay[date] || (byDay[date] = emptyDay());
+        d.input += msg.usage.input || 0;
+        d.output += msg.usage.output || 0;
+        d.messageCount += 1;
       }
     }
 
-    // Calculate response times: user msg → next assistant msg with stopReason=stop
-    for (let i = 0; i < messages.length; i++) {
-      if (messages[i].role !== "user") continue;
-      for (let j = i + 1; j < messages.length; j++) {
-        if (messages[j].role === "assistant" && messages[j].stopReason === "stop") {
-          const userTs = new Date(messages[i].ts).getTime();
-          const assistTs = new Date(messages[j].ts).getTime();
-          const diffMs = assistTs - userTs;
-          if (diffMs > 0 && diffMs < 600000) { // cap at 10 min
-            const date = messages[i].ts.slice(0, 10);
-            if (!dayMap[date]) {
-              dayMap[date] = { date, inputTokens: 0, outputTokens: 0, totalTokens: 0, messageCount: 0, avgResponseMs: 0, responseTimes: [] };
-            }
-            dayMap[date].responseTimes.push(diffMs);
-          }
-          break;
+    // 响应时间：user → 下一个 stopReason=stop 的 assistant，区间 (0, 600000) ms
+    let lastUserTs: string | null = null;
+    for (const m of messages) {
+      if (m.role === "user") {
+        lastUserTs = m.ts;
+      } else if (m.role === "assistant" && m.stopReason === "stop" && lastUserTs) {
+        const diffMs = new Date(m.ts).getTime() - new Date(lastUserTs).getTime();
+        if (diffMs > 0 && diffMs < 600000) {
+          const date = lastUserTs.slice(0, 10);
+          const d = byDay[date] || (byDay[date] = emptyDay());
+          d.rtSum += diffMs;
+          d.rtCount += 1;
         }
+        lastUserTs = null;
       }
     }
   }
 
-  // Compute avg response time and clean up
-  const result = Object.values(dayMap).sort((a, b) => a.date.localeCompare(b.date));
-  for (const day of result) {
-    if (day.responseTimes.length > 0) {
-      day.avgResponseMs = Math.round(day.responseTimes.reduce((a, b) => a + b, 0) / day.responseTimes.length);
-    }
-  }
-
-  return result.map(({ responseTimes, ...rest }) => rest);
+  return byDay;
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ agentId: string }> }) {
   try {
     const { agentId } = await params;
-    
+
     // Find which instance contains this agent
     const instance = findAgentInstance(agentId);
     if (!instance) {
       return NextResponse.json({ error: `Agent ${agentId} not found in any OpenClaw instance` }, { status: 404 });
     }
-    
-    const daily = parseSessions(agentId, instance.agentsDir);
 
-    // Aggregate weekly and monthly
-    const weekMap: Record<string, Omit<DayStat, "responseTimes">> = {};
-    const monthMap: Record<string, Omit<DayStat, "responseTimes">> = {};
+    const agentDir = path.join(instance.agentsDir, agentId);
 
-    for (const d of daily) {
-      // Week: get Monday of that week
-      const dt = new Date(d.date + "T00:00:00Z");
-      const day = dt.getUTCDay();
-      const mondayOffset = day === 0 ? -6 : 1 - day;
-      const monday = new Date(dt.getTime() + mondayOffset * 86400000);
-      const weekKey = monday.toISOString().slice(0, 10);
+    // 合并：locked(已删历史) + 当前文件(实时)
+    const combined: ByDay = {};
+    const locked = readLockedByDay(agentDir);
+    for (const [date, d] of Object.entries(locked)) mergeDay(combined, date, d);
+    const present = parsePresentSessions(agentId, instance.agentsDir);
+    for (const [date, d] of Object.entries(present)) mergeDay(combined, date, d);
 
-      if (!weekMap[weekKey]) {
-        weekMap[weekKey] = { date: weekKey, inputTokens: 0, outputTokens: 0, totalTokens: 0, messageCount: 0, avgResponseMs: 0 };
-      }
-      const w = weekMap[weekKey];
-      w.inputTokens += d.inputTokens;
-      w.outputTokens += d.outputTokens;
-      w.totalTokens += d.totalTokens;
-      w.messageCount += d.messageCount;
+    const daily = byDayToDailyStats(combined);
+    const { weekly, monthly } = aggregateWeeklyMonthly(combined);
 
-      // Month
-      const monthKey = d.date.slice(0, 7);
-      if (!monthMap[monthKey]) {
-        monthMap[monthKey] = { date: monthKey, inputTokens: 0, outputTokens: 0, totalTokens: 0, messageCount: 0, avgResponseMs: 0 };
-      }
-      const m = monthMap[monthKey];
-      m.inputTokens += d.inputTokens;
-      m.outputTokens += d.outputTokens;
-      m.totalTokens += d.totalTokens;
-      m.messageCount += d.messageCount;
-    }
-
-    return NextResponse.json({
-      agentId,
-      daily,
-      weekly: Object.values(weekMap).sort((a, b) => a.date.localeCompare(b.date)),
-      monthly: Object.values(monthMap).sort((a, b) => a.date.localeCompare(b.date)),
-    });
+    return NextResponse.json({ agentId, daily, weekly, monthly });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
