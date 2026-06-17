@@ -12,20 +12,36 @@ export interface DailyItem {
 
 function parseMemoryMarkdown(content: string, instanceName: string): DailyItem[] {
   const items: DailyItem[] = [];
-  for (const line of content.split('\n')) {
-    // 匹配 - [x] 或 - [ ] 格式
-    const match = line.match(/^-\s+\[([ x])\]\s+(.+)/);
-    if (!match) continue;
+  const timeRe = /(\d{1,2}:\d{2}(?::\d{2})?)/;
 
-    const status = match[1] === 'x' ? 'completed' : 'pending';
-    const text = match[2];
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
 
-    // 提取时间（如果存在）
-    const timeMatch = text.match(/\[([\d: -]+)\]/);
-    const time = timeMatch?.[1] || '';
-    const contentText = text.replace(/\[[\d: -]+\]\s*/, '').trim();
+    // 1) Checklist 格式：- [x] / - [ ]（兼容保留）
+    const checkbox = line.match(/^-\s+\[([ xX])\]\s+(.+)/);
+    if (checkbox) {
+      const status = checkbox[1].toLowerCase() === 'x' ? 'completed' : 'pending';
+      const text = checkbox[2];
+      const tm = text.match(/\[([\d: -]+)\]/);
+      const time = tm?.[1] || '';
+      const contentText = text.replace(/\[[\d: -]+\]\s*/, '').trim();
+      if (contentText) items.push({ time, content: contentText, status, agent: instanceName });
+      continue;
+    }
 
-    items.push({ time, content: contentText, status, agent: instanceName });
+    // 2) memory_flush 格式：二/三级标题 "## HH:MM 标题" 或 "## Session Flush (HH:MM:SS)"
+    //    跳过一级日期标题（"# 2026-06-17 记忆"）
+    const heading = line.match(/^(#{2,3})\s+(.+)/);
+    if (heading) {
+      const headingText = heading[2].trim();
+      const tm = headingText.match(timeRe);
+      const time = tm ? tm[1] : '';
+      // 去掉行首时间前缀（如 "09:10 标题" → "标题"）；时间不在行首则保留原文
+      const contentText = headingText.replace(/^\d{1,2}:\d{2}(?::\d{2})?\s*/, '').trim() || headingText;
+      items.push({ time, content: contentText, status: 'completed', agent: instanceName });
+      continue;
+    }
   }
   return items;
 }
