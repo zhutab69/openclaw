@@ -5,6 +5,11 @@ import { getConfigCache, setConfigCache } from "@/lib/config-cache";
 import { getOpenClawInstances, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents, getAgentSessionsPath, findAgentInstance } from "@/lib/openclaw-paths";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 import { readLockedByDay } from "@/lib/openclaw-stats";
+import { enrichModelMeta } from "@/lib/known-providers";
+import { detectChangeAndBackup } from "@/lib/config-backup";
+
+// 配置文件路径：优先使用 OPENCLAW_HOME 环境变量，否则默认 ~/.openclaw
+const OPENCLAW_DIR = OPENCLAW_HOME;
 
 const CACHE_TTL_MS = 30_000;
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
@@ -300,6 +305,26 @@ function getChannelDirectPeerIds(
   return map;
 }
 // 从 IDENTITY.md 读取机器人名字
+function readIdentityEmoji(agentId: string, openclawDir: string, agentDir?: string, workspace?: string): string | null {
+  const candidates = [
+    agentDir ? path.join(agentDir, "IDENTITY.md") : null,
+    workspace ? path.join(workspace, "IDENTITY.md") : null,
+    path.join(openclawDir, `workspaces/${agentId}/IDENTITY.md`),
+    path.join(openclawDir, `agents/${agentId}/agent/IDENTITY.md`),
+    path.join(openclawDir, `workspace-${agentId}/IDENTITY.md`),
+    agentId === "main" ? path.join(openclawDir, `workspace/IDENTITY.md`) : null,
+  ].filter(Boolean) as string[];
+
+  for (const p of candidates) {
+    try {
+      const content = fs.readFileSync(p, "utf-8");
+      const match = content.match(/\*\*Emoji:\*\*\s*(\S+)/);
+      if (match?.[1]) return match[1].trim();
+    } catch {}
+  }
+  return null;
+}
+
 function readIdentityName(agentId: string, openclawDir: string, agentDir?: string, workspace?: string): string | null {
   const candidates = [
     agentDir ? path.join(agentDir, "IDENTITY.md") : null,
@@ -339,6 +364,10 @@ export async function GET() {
 
   try {
     const raw = fs.readFileSync(CONFIG_PATH, "utf-8");
+
+    // 偵測 openclaw.json 是否有變更，若有則自動備份
+    detectChangeAndBackup(raw);
+
     const config = JSON.parse(raw);
     
     // 读取端口配置
@@ -431,7 +460,9 @@ export async function GET() {
       // 优先使用配置文件中的 name，然后是 IDENTITY.md，最后是 id
       const identityName = agent.name || readIdentityName(id, openclawDir, agent.agentDir, agent.workspace);
       const name = identityName || id;
-      const emoji = agent.identity?.emoji || "🤖";
+      const identityEmoji = readIdentityEmoji(id, openclawDir, agent.agentDir, agent.workspace);
+      // 图标优先级（project-rules 2.3）：agent.identity.emoji > IDENTITY.md > 默认
+      const emoji = agent.identity?.emoji || identityEmoji || agent.emoji || "🤖";
       const model = normalizeModelRef(agent.model, defaultModel);
       // 从端口配置文件读取端口，fallback 到主网关端口
       const port = agentPorts[id] || 18789;
@@ -528,7 +559,7 @@ export async function GET() {
     // 提取模型 providers
     let providers = Object.entries(config.models?.providers || {}).map(
       ([providerId, provider]: [string, any]) => {
-        const models = (provider.models || []).map((m: any) => ({
+        const models = (provider.models || []).map((m: any) => enrichModelMeta(providerId, {
           id: m.id,
           name: m.name || m.id,
           contextWindow: m.contextWindow,
@@ -606,19 +637,26 @@ export async function GET() {
       for (const m of inferredModels) {
         const exists = target.models.find((x: any) => x.id === m.id);
         if (!exists) {
-          target.models.push({
+          target.models.push(enrichModelMeta(providerId, {
             id: m.id,
             name: m.name || m.id,
             contextWindow: undefined,
             maxTokens: undefined,
             reasoning: undefined,
             input: undefined,
-          });
+          }));
         } else if (!exists.name) {
           exists.name = m.name || exists.id;
         }
       }
     }
+
+    // 取得 openclaw.json 的最後修改時間，用於前端偵測近期 config 變更
+    let configLastModified: string | null = null;
+    try {
+      const stat = fs.statSync(CONFIG_PATH);
+      configLastModified = stat.mtime.toISOString();
+    } catch { /* ignore */ }
 
     const data = {
       agents: agentsWithStatus,
@@ -627,9 +665,10 @@ export async function GET() {
       gateway: {
         port: config.gateway?.port || 18789,
         token: config.gateway?.auth?.token || "",
-        host: config.gateway?.host || config.gateway?.hostname || "",
+        host: process.env.NEXT_PUBLIC_GATEWAY_CHAT_BASE_URL || config.gateway?.host || config.gateway?.hostname || "",
       },
       groupChats,
+      configLastModified,
     };
     setConfigCache({ data, ts: Date.now() });
     return NextResponse.json(data);

@@ -10,7 +10,7 @@ const BUGS_ENABLED_KEY = "pixel-office-bugs-enabled";
 const BUGS_COUNT_KEY = "pixel-office-bugs-count";
 const BUGS_MAX = 400;
 
-type NavIconName = "agents" | "pixelOffice" | "models" | "sessions" | "stats" | "alerts" | "skills";
+type NavIconName = "agents" | "pixelOffice" | "models" | "sessions" | "stats" | "alerts" | "skills" | "workspace" | "daily";
 type PixelTone = "base" | "shade" | "light";
 type PixelRect = { x: number; y: number; w?: number; h?: number; tone?: PixelTone; opacity?: number };
 type PixelPalette = { base: string; shade: string; light: string };
@@ -176,6 +176,38 @@ function NavPixelIcon({ name, active }: { name: NavIconName; active: boolean }) 
           ]}
         />
       );
+    case "workspace":
+      return (
+        <PixelSvg
+          className={baseClass}
+          palette={palette}
+          pixels={[
+            { x: 2, y: 2, w: 12, h: 1, tone: "light" },
+            { x: 1, y: 3, w: 14, h: 10, tone: "base" },
+            { x: 2, y: 13, w: 12, h: 1, tone: "shade" },
+            { x: 3, y: 5, w: 3, h: 3, tone: "light", opacity: 0.6 },
+            { x: 8, y: 5, w: 3, h: 3, tone: "light", opacity: 0.6 },
+            { x: 3, y: 9, w: 3, h: 3, tone: "shade" },
+            { x: 8, y: 9, w: 3, h: 3, tone: "shade" },
+          ]}
+        />
+      );
+    case "daily":
+      return (
+        <PixelSvg
+          className={baseClass}
+          palette={palette}
+          pixels={[
+            { x: 4, y: 1, w: 8, h: 1, tone: "light" },
+            { x: 3, y: 2, w: 10, h: 12, tone: "base" },
+            { x: 4, y: 14, w: 8, h: 1, tone: "shade" },
+            { x: 4, y: 4, w: 8, h: 1, tone: "light" },
+            { x: 4, y: 7, w: 8, h: 1, tone: "base" },
+            { x: 4, y: 10, w: 8, h: 1, tone: "base" },
+            { x: 6, y: 6, w: 4, h: 1, tone: "light", opacity: 0.7 },
+          ]}
+        />
+      );
   }
 }
 
@@ -205,7 +237,16 @@ const NAV_ITEMS: { group: string; items: { href: string; icon: NavIconName; labe
     items: [
       { href: "/", icon: "agents", labelKey: "nav.agents" },
       { href: "/pixel-office", icon: "pixelOffice", labelKey: "nav.pixelOffice" },
+      { href: "/workspace", icon: "workspace", labelKey: "nav.workspace" },
+      { href: "/daily", icon: "daily", labelKey: "nav.daily" },
       { href: "/models", icon: "models", labelKey: "nav.models" },
+    ],
+  },
+  {
+    group: "nav.rnd",
+    items: [
+      { href: "/rd-council", icon: "alerts", labelKey: "nav.rdCouncil" },
+      { href: "/self-improvement", icon: "alerts", labelKey: "nav.selfImprovement" },
     ],
   },
   {
@@ -474,14 +515,15 @@ export function Sidebar() {
                 🦞
               </span>
               <div className="min-w-0">
-                <div className="text-xs font-bold tracking-wide truncate">
-                  OPENCLAW{mobileOpenclawVersion ? ` ${mobileOpenclawVersion}` : ""}
-                </div>
+                <div className="text-xs font-bold tracking-wide truncate">OPENCLAW</div>
                 <div className="text-[10px] text-[var(--text-muted)] truncate">
                   {pathname === "/" && mobileAgentCount !== null
                     ? `${mobileAgentCount} ${t("home.agentCount")}`
                     : mobileCurrent ? t(mobileCurrent.labelKey) : "BOT DASHBOARD"}
                 </div>
+                {mobileOpenclawVersion && (
+                  <div className="text-[9px] text-[var(--text-muted)] opacity-60 truncate">v{mobileOpenclawVersion}</div>
+                )}
               </div>
             </Link>
             <div className="flex items-center gap-1">
@@ -654,6 +696,9 @@ export function Sidebar() {
                   <div>
                     <div className="text-sm font-bold text-[var(--text)] tracking-wide">OPENCLAW</div>
                     <div className="text-[10px] text-[var(--text-muted)] tracking-wider">BOT DASHBOARD</div>
+                    {process.env.NEXT_PUBLIC_DASHBOARD_VERSION && (
+                      <div className="text-[9px] text-[var(--text-muted)] opacity-60 tracking-wide">v{process.env.NEXT_PUBLIC_DASHBOARD_VERSION}</div>
+                    )}
                   </div>
                 </Link>
                 <button

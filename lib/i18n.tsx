@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useState, useCallback, useEffect, ReactNode } from "react";
 
-export type Locale = "zh-TW" | "zh" | "en";
+export type Locale = "vi" | "zh-TW" | "zh" | "en";
 
 const translations: Record<Locale, Record<string, string>> = {
   "zh-TW": {
@@ -13,6 +13,8 @@ const translations: Record<Locale, Record<string, string>> = {
     // nav sidebar
     "nav.overview": "總覽",
     "nav.agents": "機器人",
+    "nav.workspace": "Agent 工作台",
+    "nav.daily": "今日播報",
     "nav.models": "模型列表",
     "nav.monitor": "監控",
     "nav.sessions": "會話列表",
@@ -27,6 +29,33 @@ const translations: Record<Locale, Record<string, string>> = {
     "nav.bugsOn": "Bugs On",
     "nav.bugsOff": "Bugs Off",
     "nav.bugsCount": "數量",
+
+    // R&D Council
+    "nav.rnd": "研發",
+    "nav.trending": "趨勢",
+    "nav.opportunity": "機會",
+    "nav.rdCouncil": "R&D 委員會",
+    "rdc.description": " AI 委員會 - 自動化決策與投資建議",
+    "rdc.active": "個項目",
+    "rdc.detected": "檢測於",
+    "rdc.estimated": "預測模型",
+    "rdc.scheduled": "排程",
+    "rdc.emergency": "緊急",
+    "rdc.debateSummary": " debates 摘要",
+    "rdc.disagreements": "爭議點",
+    "rdc.recommendation": "最終建議",
+    "rdc.passedReasoning": "通過原因",
+    "rdc.escalate": "快速上傳",
+    "rdc.schedule": "排程",
+    "rdc.escalateToCouncil": "快速上傳到委員會",
+    "rdc.whyEscalate": "為什麼要快速上傳？",
+    "rdc.priority": "優先級",
+    "rdc.normal": "正常",
+    "rdc.urgent": "緊急",
+    "rdc.comingSoon": "即將推出",
+    "rdc.latestMemo": "最新委員會备忘录",
+    "rdc.memoPreview": "新一期委員會會議已完成，請查看最新投資建議。",
+    "rdc.noItems": "暫無待處理項目",
 
     // alerts page
     "alerts.title": "警報中心",
@@ -147,6 +176,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "range.daily": "按日",
     "range.weekly": "按週",
     "range.monthly": "按月",
+    "range.total": "總計",
 
     // refresh options
     "refresh.manual": "手動重新整理",
@@ -233,6 +263,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.builtin": "內建",
     "skills.extension": "擴充",
     "skills.custom": "自訂",
+    "skills.workspace": "工作區",
     "skills.all": "全部",
     "skills.search": "搜尋技能...",
     "skills.showing": "顯示",
@@ -240,15 +271,88 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.noDesc": "無描述",
     "skills.source.builtin": "內建",
     "skills.source.custom": "自訂",
+    "skills.source.workspace": "工作區",
+    "skills.workspace.main": "主工作區",
+    "skills.workspaceFilter.all": "所有工作區",
     "skills.viewSource": "查看 SKILL.md",
     "skills.contentTitle": "SKILL.md 內容",
     "skills.loadingContent": "正在載入技能內容...",
     "skills.contentLoadFailed": "技能內容載入失敗",
+    "skills.totalPrefix": "共",
+
+    // workspace page
+    "workspace.subtitle": "即時監控所有 Agent 狀態 · {time} 更新",
+    "workspace.online": "在線:",
+    "workspace.workingCount": "工作中:",
+    "workspace.agentStatus": "Agent 狀態",
+    "workspace.noAgents": "暫無 Agent 資料",
+    "workspace.installedSkills": "已安裝技能",
+    "workspace.totalSkills": "共 {count} 個技能",
+    "workspace.noSkills": "暫無技能",
+    "workspace.lastActive": "最後活躍:",
+    "workspace.noRecord": "無記錄",
+    "workspace.skillRunning": "執行中",
+    "workspace.skillDisabled": "已停用",
+    "workspace.unknown": "未知",
+
+    // daily report page
+    "daily.title": "今日播報板",
+    "daily.report": "播報",
+    "daily.stop": "停止",
+    "daily.completed": "已完成",
+    "daily.inProgress": "進行中",
+    "daily.pending": "待開始",
+    "daily.noRecords": "今日暫無記錄",
+    "daily.speakingHint": "正在語音播報今日完成事項...",
+    "daily.noSpeechSupport": "您的瀏覽器不支援語音合成",
+    "daily.reportCompleted": "今日共完成 {count} 項任務。{items}",
+    "daily.reportEmpty": "今日暫無完成記錄",
+
+    // theme
+    "theme.switchToLight": "切換到亮色模式",
+    "theme.switchToDark": "切換到暗色模式",
+
+    // copy
+    "common.copy": "複製",
+    "common.copied": "已複製",
+    "common.copyFailed": "複製失敗",
+    "common.unknownError": "未知錯誤",
 
     // gateway status
     "gateway.healthy": "Gateway 運作正常",
     "gateway.unhealthy": "Gateway 異常",
     "gateway.fetchError": "無法檢查 Gateway 狀態",
+    "gateway.noResponse": "Gateway 無回應",
+    "gateway.configChanged": "偵測到 openclaw.json 最近有變更，可能是設定錯誤導致。",
+    "gateway.configError": "設定檔可能有誤",
+    "gateway.configErrorDesc": "Gateway 無法啟動，可能是 openclaw.json 設定錯誤",
+    "gateway.restorePrev": "🔄 還原上一版設定",
+    "gateway.viewLogs": "📋 查看錯誤日誌",
+    "gateway.dismiss": "❌ 不處理",
+    "gateway.backupAvailable": "有可用備份",
+    "gateway.restoreBackup": "還原備份",
+    "gateway.restoring": "還原中…",
+    "gateway.restoreSuccess": "✅ 已還原，正在重啟 Gateway…",
+    "gateway.restoreFailed": "❌ 還原失敗",
+    "gateway.noBackups": "沒有可用的備份",
+    "gateway.backupRecommended": "建議",
+    "gateway.backupSuspect": "可能損毀",
+    "gateway.reloadCountdown": "秒後自動重新整理…",
+    "gateway.reloadNow": "立即重新整理",
+    "gateway.reloadHint": "重新整理後，可點選機器人卡片上的「測試」確認是否正常運作",
+    "gateway.configCorruptHint": "設定檔可能損毀，請使用上方 Gateway 面板還原備份",
+    "gateway.restart": "重啟",
+    "gateway.restartGateway": "🔄 重啟 Gateway",
+    "gateway.restarting": "⏳ 重啟中…",
+    "gateway.restartSent": "✅ 重啟指令已送出，稍後自動重新檢查…",
+    "gateway.restartFailed": "❌ 重啟失敗：{error}",
+    "gateway.viewAndRestart": "查看問題並重啟 Gateway",
+    "gateway.telegramStall": "Telegram 連線異常，建議重啟",
+    "gateway.statusTitle": "Gateway 狀態",
+    "gateway.processRunning": "✅ 運作中",
+    "gateway.processDown": "❌ 無回應",
+    "gateway.telegramPolling": "⚠️ Polling 異常",
+    "gateway.subagentTimeout": "⚠️ 有 timeout 記錄",
 
     // pixel office
     "pixelOffice.title": "OpenClaw Agents 辦公室",
@@ -261,7 +365,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "pixelOffice.sound": "音效",
     "pixelOffice.resetView": "重設視圖",
     "pixelOffice.state.working": "工作中",
-    "pixelOffice.state.idle": "摸魚中",
+    "pixelOffice.state.idle": "休息中",
     "pixelOffice.state.offline": "下班了",
     "pixelOffice.state.waiting": "等待中",
     "pixelOffice.tempWorker": "臨時工",
@@ -301,6 +405,8 @@ const translations: Record<Locale, Record<string, string>> = {
     // nav sidebar
     "nav.overview": "总览",
     "nav.agents": "机器人",
+    "nav.workspace": "Agent 工作台",
+    "nav.daily": "今日播报",
     "nav.models": "模型列表",
     "nav.monitor": "监控",
     "nav.sessions": "会话列表",
@@ -315,6 +421,37 @@ const translations: Record<Locale, Record<string, string>> = {
     "nav.bugsOn": "Bugs On",
     "nav.bugsOff": "Bugs Off",
     "nav.bugsCount": "数量",
+
+    // R&D Council
+    "nav.rnd": "R&D",
+    "nav.trending": "Trending",
+    "nav.opportunity": "Opportunity",
+    "nav.rdCouncil": "R&D Council",
+    "nav.selfImprovement": "Self-Improvement",
+    "rdc.description": "AI Council - Automated Decision & Investment Recommendations",
+    "rdc.active": "个项目",
+    "rdc.detected": "检测于",
+    "rdc.estimated": "预测模型",
+    "rdc.scheduled": "排程",
+    "rdc.emergency": "紧急",
+    "rdc.debateSummary": "辩论摘要",
+    "rdc.disagreements": "争议点",
+    "rdc.recommendation": "最终建议",
+    "rdc.passedReasoning": "通过原因",
+    "rdc.escalate": "快速上传",
+    "rdc.schedule": "排程",
+    "rdc.escalateToCouncil": "快速上传到委员会",
+    "rdc.whyEscalate": "为什么快速上传？",
+    "rdc.priority": "优先级",
+    "rdc.normal": "正常",
+    "rdc.urgent": "紧急",
+    "rdc.comingSoon": "即将推出",
+    "rdc.latestMemo": "最新委员会备忘录",
+    "rdc.memoPreview": "新一期委员会会议已完成，请查看最新投资建议。",
+    "rdc.noItems": "暂无待处理项目",
+    "selfImprovement.subtitle": "协议审核、批准、拒绝或发送回AI建议",
+    "selfImprovement.terminal": "执行日志",
+    "selfImprovement.projects": "改进项目",
 
     // alerts page
     "alerts.title": "告警中心",
@@ -435,6 +572,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "range.daily": "按天",
     "range.weekly": "按周",
     "range.monthly": "按月",
+    "range.total": "总计",
 
     // refresh options
     "refresh.manual": "手动刷新",
@@ -521,6 +659,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.builtin": "内置",
     "skills.extension": "扩展",
     "skills.custom": "自定义",
+    "skills.workspace": "工作区",
     "skills.all": "全部",
     "skills.search": "搜索技能...",
     "skills.showing": "显示",
@@ -528,15 +667,88 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.noDesc": "无描述",
     "skills.source.builtin": "内置",
     "skills.source.custom": "自定义",
+    "skills.source.workspace": "工作区",
+    "skills.workspace.main": "主工作区",
+    "skills.workspaceFilter.all": "所有工作区",
     "skills.viewSource": "查看 SKILL.md",
     "skills.contentTitle": "SKILL.md 内容",
     "skills.loadingContent": "正在加载技能内容...",
     "skills.contentLoadFailed": "技能内容加载失败",
+    "skills.totalPrefix": "共",
+
+    // workspace page
+    "workspace.subtitle": "实时监控所有 Agent 状态 · {time} 更新",
+    "workspace.online": "在线:",
+    "workspace.workingCount": "工作中:",
+    "workspace.agentStatus": "Agent 状态",
+    "workspace.noAgents": "暂无 Agent 数据",
+    "workspace.installedSkills": "已安装技能",
+    "workspace.totalSkills": "共 {count} 个技能",
+    "workspace.noSkills": "暂无技能",
+    "workspace.lastActive": "最后活跃:",
+    "workspace.noRecord": "无记录",
+    "workspace.skillRunning": "运行中",
+    "workspace.skillDisabled": "已禁用",
+    "workspace.unknown": "未知",
+
+    // daily report page
+    "daily.title": "今日播报板",
+    "daily.report": "播报",
+    "daily.stop": "停止",
+    "daily.completed": "已完成",
+    "daily.inProgress": "进行中",
+    "daily.pending": "待开始",
+    "daily.noRecords": "今日暂无记录",
+    "daily.speakingHint": "正在语音播报今日完成事项...",
+    "daily.noSpeechSupport": "您的浏览器不支持语音合成",
+    "daily.reportCompleted": "今日共完成 {count} 项任务。{items}",
+    "daily.reportEmpty": "今日暂无完成记录",
+
+    // theme
+    "theme.switchToLight": "切换到亮色模式",
+    "theme.switchToDark": "切换到暗色模式",
+
+    // copy
+    "common.copy": "复制",
+    "common.copied": "已复制",
+    "common.copyFailed": "复制失败",
+    "common.unknownError": "未知错误",
 
     // gateway status
     "gateway.healthy": "Gateway 运行正常",
     "gateway.unhealthy": "Gateway 异常",
     "gateway.fetchError": "无法检查 Gateway 状态",
+    "gateway.noResponse": "Gateway 无响应",
+    "gateway.configChanged": "检测到 openclaw.json 最近有变更，可能是配置错误导致。",
+    "gateway.configError": "配置文件可能有误",
+    "gateway.configErrorDesc": "Gateway 无法启动，可能是 openclaw.json 配置错误",
+    "gateway.restorePrev": "🔄 还原上一版配置",
+    "gateway.viewLogs": "📋 查看错误日志",
+    "gateway.dismiss": "❌ 不处理",
+    "gateway.backupAvailable": "有可用备份",
+    "gateway.restoreBackup": "还原备份",
+    "gateway.restoring": "还原中…",
+    "gateway.restoreSuccess": "✅ 已还原，正在重启 Gateway…",
+    "gateway.restoreFailed": "❌ 还原失败",
+    "gateway.noBackups": "没有可用的备份",
+    "gateway.backupRecommended": "建议",
+    "gateway.backupSuspect": "可能损坏",
+    "gateway.reloadCountdown": "秒后自动刷新…",
+    "gateway.reloadNow": "立即刷新",
+    "gateway.reloadHint": "刷新后，可点击机器人卡片上的「测试」确认是否正常运作",
+    "gateway.configCorruptHint": "配置文件可能损坏，请使用上方 Gateway 面板还原备份",
+    "gateway.restart": "重启",
+    "gateway.restartGateway": "🔄 重启 Gateway",
+    "gateway.restarting": "⏳ 重启中…",
+    "gateway.restartSent": "✅ 重启指令已送出，稍后自动重新检查…",
+    "gateway.restartFailed": "❌ 重启失败：{error}",
+    "gateway.viewAndRestart": "查看问题并重启 Gateway",
+    "gateway.telegramStall": "Telegram 连接异常，建议重启",
+    "gateway.statusTitle": "Gateway 状态",
+    "gateway.processRunning": "✅ 运行中",
+    "gateway.processDown": "❌ 无响应",
+    "gateway.telegramPolling": "⚠️ Polling 异常",
+    "gateway.subagentTimeout": "⚠️ 有 timeout 记录",
 
     // pixel office
     "pixelOffice.title": "OpenClaw Agents办公室",
@@ -589,6 +801,8 @@ const translations: Record<Locale, Record<string, string>> = {
     // nav sidebar
     "nav.overview": "Overview",
     "nav.agents": "Bots",
+    "nav.workspace": "Agent Workspace",
+    "nav.daily": "Daily Report",
     "nav.models": "Models",
     "nav.monitor": "Monitor",
     "nav.sessions": "Sessions",
@@ -603,6 +817,41 @@ const translations: Record<Locale, Record<string, string>> = {
     "nav.bugsOn": "Bugs On",
     "nav.bugsOff": "Bugs Off",
     "nav.bugsCount": "Count",
+
+    // R&D Council
+    "nav.rnd": "R&D",
+    "nav.trending": "Trending",
+    "nav.opportunity": "Opportunity",
+    "nav.rdCouncil": "R&D Council",
+    "nav.selfImprovement": "Self-Improvement",
+    "rdc.description": "AI Council - Automated Decision & Investment Recommendations",
+    "rdc.active": "items",
+    "rdc.detected": "Detected",
+    "rdc.estimated": "Estimated Model",
+    "rdc.scheduled": "Scheduled",
+    "rdc.emergency": "Emergency",
+    "rdc.debateSummary": "Debate Summary",
+    "rdc.disagreements": "Disagreements",
+    "rdc.recommendation": "Recommendation",
+    "rdc.passedReasoning": "Passed Reasoning",
+    "rdc.escalate": "Escalate",
+    "rdc.schedule": "Schedule",
+    "rdc.escalateToCouncil": "Escalate to Council",
+    "rdc.whyEscalate": "Why escalate this?",
+    "rdc.priority": "Priority",
+    "rdc.normal": "Normal",
+    "rdc.urgent": "Urgent",
+    "rdc.comingSoon": "Coming Soon",
+    "rdc.latestMemo": "Latest Council Memo",
+    "rdc.memoPreview": "Council session completed. Check latest investment recommendations.",
+    "rdc.noItems": "No pending items",
+    "rdc.originTags.reactive": "📊 Reactive Analysis",
+    "rdc.originTags.efficiency": "⚙️ Efficiency Gap",
+    "rdc.originTags.infrastructure": "🏗️ Infrastructure Idea",
+    "rdc.originTags.pattern": "🔍 Pattern Detected",
+    "rdc.originTags.external": "🌐 External Opportunity",
+    "selfImprovement.subtitle": "Protocol to review, approve, reject, or send back AI recommendations",
+    "selfImprovement.terminal": "Execution Log",
 
     // alerts page
     "alerts.title": "Alert Center",
@@ -723,6 +972,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "range.daily": "Daily",
     "range.weekly": "Weekly",
     "range.monthly": "Monthly",
+    "range.total": "Total",
 
     // refresh options
     "refresh.manual": "Manual Refresh",
@@ -809,6 +1059,7 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.builtin": "Built-in",
     "skills.extension": "Extension",
     "skills.custom": "Custom",
+    "skills.workspace": "Workspace",
     "skills.all": "All",
     "skills.search": "Search skills...",
     "skills.showing": "Showing",
@@ -816,15 +1067,88 @@ const translations: Record<Locale, Record<string, string>> = {
     "skills.noDesc": "No description",
     "skills.source.builtin": "Built-in",
     "skills.source.custom": "Custom",
+    "skills.source.workspace": "Workspace",
+    "skills.workspace.main": "Main workspace",
+    "skills.workspaceFilter.all": "All workspaces",
     "skills.viewSource": "View SKILL.md",
     "skills.contentTitle": "SKILL.md",
     "skills.loadingContent": "Loading skill content...",
     "skills.contentLoadFailed": "Failed to load skill content",
+    "skills.totalPrefix": "Total",
+
+    // workspace page
+    "workspace.subtitle": "Real-time monitoring of all agent statuses · updated {time}",
+    "workspace.online": "Online:",
+    "workspace.workingCount": "Working:",
+    "workspace.agentStatus": "Agent Status",
+    "workspace.noAgents": "No agent data",
+    "workspace.installedSkills": "Installed Skills",
+    "workspace.totalSkills": "{count} skills total",
+    "workspace.noSkills": "No skills",
+    "workspace.lastActive": "Last active:",
+    "workspace.noRecord": "No record",
+    "workspace.skillRunning": "Running",
+    "workspace.skillDisabled": "Disabled",
+    "workspace.unknown": "Unknown",
+
+    // daily report page
+    "daily.title": "Daily Report Board",
+    "daily.report": "Report",
+    "daily.stop": "Stop",
+    "daily.completed": "Completed",
+    "daily.inProgress": "In Progress",
+    "daily.pending": "Pending",
+    "daily.noRecords": "No records today",
+    "daily.speakingHint": "Speaking today's completed items...",
+    "daily.noSpeechSupport": "Your browser does not support speech synthesis",
+    "daily.reportCompleted": "Completed {count} tasks today. {items}",
+    "daily.reportEmpty": "No completed records today",
+
+    // theme
+    "theme.switchToLight": "Switch to light mode",
+    "theme.switchToDark": "Switch to dark mode",
+
+    // copy
+    "common.copy": "Copy",
+    "common.copied": "Copied",
+    "common.copyFailed": "Copy failed",
+    "common.unknownError": "Unknown error",
 
     // gateway status
     "gateway.healthy": "Gateway is running",
     "gateway.unhealthy": "Gateway is down",
     "gateway.fetchError": "Cannot check Gateway status",
+    "gateway.noResponse": "Gateway is not responding",
+    "gateway.configChanged": "openclaw.json was recently modified. This may be caused by a config error.",
+    "gateway.configError": "Config file may have errors",
+    "gateway.configErrorDesc": "Gateway failed to start, possibly due to openclaw.json config errors",
+    "gateway.restorePrev": "🔄 Restore previous config",
+    "gateway.viewLogs": "📋 View error logs",
+    "gateway.dismiss": "❌ Dismiss",
+    "gateway.backupAvailable": "Backup available",
+    "gateway.restoreBackup": "Restore backup",
+    "gateway.restoring": "Restoring…",
+    "gateway.restoreSuccess": "✅ Restored, restarting Gateway…",
+    "gateway.restoreFailed": "❌ Restore failed",
+    "gateway.noBackups": "No backups available",
+    "gateway.backupRecommended": "Recommended",
+    "gateway.backupSuspect": "Possibly corrupt",
+    "gateway.reloadCountdown": "s until auto-refresh…",
+    "gateway.reloadNow": "Refresh now",
+    "gateway.reloadHint": "After refresh, click the Test button on each bot card to verify it's working.",
+    "gateway.configCorruptHint": "Config may be corrupt. Use the Gateway panel above to restore a backup.",
+    "gateway.restart": "Restart",
+    "gateway.restartGateway": "🔄 Restart Gateway",
+    "gateway.restarting": "⏳ Restarting…",
+    "gateway.restartSent": "✅ Restart command sent, rechecking shortly…",
+    "gateway.restartFailed": "❌ Restart failed: {error}",
+    "gateway.viewAndRestart": "View issues and restart Gateway",
+    "gateway.telegramStall": "Telegram connection issue, restart recommended",
+    "gateway.statusTitle": "Gateway Status",
+    "gateway.processRunning": "✅ Running",
+    "gateway.processDown": "❌ Not responding",
+    "gateway.telegramPolling": "⚠️ Polling issue",
+    "gateway.subagentTimeout": "⚠️ Timeout records",
 
     // pixel office
     "pixelOffice.title": "OpenClaw Agents Office",
@@ -869,6 +1193,294 @@ const translations: Record<Locale, Record<string, string>> = {
     "pixelOffice.gatewaySre.tip.degraded": "Gateway degraded: latency high",
     "pixelOffice.gatewaySre.tip.down": "Gateway down",
   },
+  vi: {
+    // layout
+    "site.title": "OpenClaw Bảng Điều Khiển Bot",
+    "site.desc": "Xem tất cả cấu hình bot OpenClaw",
+
+    // nav sidebar
+    "nav.overview": "Tổng quan",
+    "nav.agents": "Bot",
+    "nav.models": "Mô hình",
+    "nav.monitor": "Giám sát",
+    "nav.sessions": "Phiên hội thoại",
+    "nav.stats": "Thống kê",
+    "nav.pixelOffice": "Văn phòng Pixel",
+    "nav.config": "Cấu hình",
+    "nav.skills": "Kỹ năng",
+    "nav.alerts": "Cảnh báo",
+    "nav.experiments": "Thử nghiệm",
+    "nav.expandSidebar": "Mở rộng thanh bên",
+    "nav.collapseSidebar": "Thu gọn thanh bên",
+    "nav.bugsOn": "Bật Bugs",
+    "nav.bugsOff": "Tắt Bugs",
+    "nav.bugsCount": "Số lượng",
+
+    // alerts page
+    "alerts.title": "Trung tâm Cảnh báo",
+    "alerts.subtitle": "Cấu hình cảnh báo và thông báo hệ thống",
+    "alerts.enableAlerts": "Bật cảnh báo",
+    "alerts.enableDesc": "Bật/tắt tất cả thông báo cảnh báo",
+    "alerts.receiveAgent": "Bot nhận cảnh báo",
+    "alerts.rules": "Quy tắc cảnh báo",
+    "alerts.rulesDesc": "Cấu hình điều kiện kích hoạt cảnh báo",
+    "alerts.triggered": "Cảnh báo đã kích hoạt ({count})",
+    "alerts.checking": "Đang kiểm tra cảnh báo...",
+    "alerts.checkNow": "Kiểm tra ngay",
+    "alerts.checkInterval": "Tần suất kiểm tra",
+
+    // common
+    "common.loading": "Đang suy nghĩ...",
+    "common.loadError": "Tải thất bại",
+    "common.backHome": "← Về trang chủ",
+    "common.backOverview": "← Về tổng quan",
+    "common.noData": "Không có dữ liệu",
+    "common.close": "Đóng",
+    "common.test": "🧪 Kiểm thử",
+    "common.testing": "⏳ Đang kiểm thử...",
+    "common.justNow": "vừa xong",
+    "common.minutesAgo": "phút trước",
+    "common.hoursAgo": "giờ trước",
+    "common.daysAgo": "ngày trước",
+    "common.manualRefresh": "Làm mới thủ công",
+    "common.seconds": "giây",
+    "common.minute": "phút",
+    "common.minutes": "phút",
+
+    // home page
+    "home.title": "🐾 OpenClaw Bảng Điều Khiển Bot",
+    "home.agentCount": "bot",
+    "home.pageTitle": "OpenClaw Bot",
+    "home.defaultModel": "Mô hình mặc định",
+    "home.viewModels": "Xem danh sách mô hình →",
+    "home.skillMgmt": "🧩 Quản lý kỹ năng",
+    "home.testAll": "Kiểm thử mô hình đã liên kết",
+    "home.testingAll": "Đang kiểm thử mô hình...",
+    "home.testOk": "Bình thường",
+    "home.testFail": "Bất thường",
+    "home.updatedAt": "Cập nhật lúc",
+    "home.refreshManual": "🔄 Làm mới thủ công",
+    "home.globalTrend": "📊 Thống kê tổng quan",
+    "home.totalInputToken": "Tổng Token đầu vào",
+    "home.totalOutputToken": "Tổng Token đầu ra",
+    "home.totalMessages": "Tổng số tin nhắn",
+    "home.tokenTrend": "🔢 Xu hướng tiêu thụ Token",
+    "home.avgResponseTrend": "⏱️ Xu hướng thời gian phản hồi TB",
+    "home.groupTopology": "💬 Cấu trúc nhóm chat",
+    "home.fallbackModels": "🔄 Mô hình dự phòng",
+    "home.feishuGroup": "Nhóm Feishu",
+    "home.discordChannel": "Kênh Discord",
+    "home.bots": "bot",
+    "home.noResponseData": "Chưa có dữ liệu thời gian phản hồi",
+    "home.testPlatforms": "Kiểm thử nền tảng",
+    "home.testingPlatforms": "Đang kiểm thử nền tảng...",
+    "home.testSessions": "Kiểm thử phiên Agent",
+    "home.testingSessions": "Đang kiểm thử phiên...",
+    "home.testDmSessions": "Kiểm thử phiên DM",
+    "home.testingDmSessions": "Đang kiểm thử...",
+    "home.agentTaskTracking": "Theo dõi tác vụ Agent",
+    "home.agentTaskSubtasks": "Tác vụ con",
+    "home.agentTaskCron": "Tác vụ định kỳ",
+    "home.agentTaskState.working": "Đang chạy",
+    "home.agentTaskState.waiting": "Đang chờ",
+    "home.agentTaskState.idle": "Rảnh rỗi",
+    "home.agentTaskNoSubtasks": "Không có tác vụ con đang hoạt động",
+    "home.agentTaskNoCron": "Không có hoạt động định kỳ",
+    "home.agentTaskCronState.running": "Đang chạy",
+    "home.agentTaskCronState.success": "Thành công",
+    "home.agentTaskCronState.failed": "Thất bại",
+    "home.agentTaskCronFailures": "Thất bại liên tiếp",
+    "home.agentTaskCronNoSummary": "Chưa có tóm tắt",
+    "home.agentTaskCronDuration": "Thời lượng",
+    "home.agentTaskCronNextRun": "Lần chạy tiếp",
+
+    // agent card
+    "agent.model": "Mô hình",
+    "agent.platform": "Nền tảng",
+    "agent.feishuAppId": "Feishu App ID",
+    "agent.sessionCount": "Số phiên",
+    "agent.messageCount": "Số tin nhắn",
+    "agent.tokenUsage": "Token sử dụng",
+    "agent.totalTokenTip": "Tổng Token đã dùng",
+    "agent.stats": "Thống kê",
+    "agent.lastActive": "Hoạt động lần cuối",
+    "agent.todayAvgResponse": "Phản hồi TB",
+    "agent.todayAvgResponseTip": "Thời gian phản hồi trung bình hôm nay",
+    "agent.switchModel": "Đổi mô hình",
+    "agent.saveModel": "Lưu & Áp dụng",
+    "agent.cancelModel": "Hủy",
+    "agent.modelSaving": "Đang áp dụng...",
+    "agent.modelApplyHint": "Sau khi lưu, Gateway sẽ tự động khởi động lại để áp dụng mô hình mới.",
+    "agent.modelApplyFailed": "Áp dụng mô hình thất bại",
+    "agent.currentUnknownModel": "Mô hình hiện tại (không có trong danh sách)",
+
+    // agent status
+    "agent.status.working": "Đang làm việc",
+    "agent.status.online": "Trực tuyến",
+    "agent.status.idle": "Rảnh rỗi",
+    "agent.status.offline": "Ngoại tuyến",
+    "agent.inUse": "Đang dùng:",
+    "agent.openChat": "Nhấn để mở trang chat",
+
+    // platform
+    "platform.feishu": "📱 Feishu",
+    "platform.yuanbao": "🤖 Yuanbao",
+    "platform.discord": "🎮 Discord",
+    "platform.telegram": "✈️ Telegram",
+    "platform.whatsapp": "💬 WhatsApp",
+    "platform.qqbot": "🐧 QQBot",
+    "platform.wecom": "💼 WeCom",
+
+    // time range
+    "range.daily": "Theo ngày",
+    "range.weekly": "Theo tuần",
+    "range.monthly": "Theo tháng",
+
+    // refresh options
+    "refresh.manual": "Làm mới thủ công",
+    "refresh.10s": "10 giây",
+    "refresh.30s": "30 giây",
+    "refresh.1m": "1 phút",
+    "refresh.5m": "5 phút",
+    "refresh.10m": "10 phút",
+
+    // models page
+    "models.title": "Danh sách mô hình OpenClaw",
+    "models.providerCount": "Nhà cung cấp",
+    "models.totalPrefix": "Tổng",
+    "models.testAll": "🧪 Kiểm thử tất cả mô hình",
+    "models.testingAll": "⏳ Đang kiểm thử...",
+    "models.colModelId": "ID Mô hình",
+    "models.colName": "Tên",
+    "models.colAccessMode": "Phương thức truy cập",
+    "models.accessModeApiKey": "api_key",
+    "models.accessModeAuth": "auth",
+    "models.colContext": "Cửa sổ ngữ cảnh",
+    "models.colMaxOutput": "Đầu ra tối đa",
+    "models.colInputType": "Loại đầu vào",
+    "models.colReasoning": "Suy luận",
+    "models.colInputToken": "Token đầu vào",
+    "models.colOutputToken": "Token đầu ra",
+    "models.colAvgResponse": "Phản hồi TB",
+    "models.colTest": "Kiểm thử",
+    "models.noExplicitModels": "Không có định nghĩa mô hình rõ ràng (suy ra từ tên provider)",
+    "models.defaultModel": "Mô hình chính",
+    "models.fallbackModels": "Mô hình dự phòng",
+
+    // stats page
+    "stats.title": "Thống kê tin nhắn",
+    "stats.subtitle": "Phân tích tiêu thụ Token và thời gian phản hồi",
+    "stats.totalInputToken": "Tổng Token đầu vào",
+    "stats.totalOutputToken": "Tổng Token đầu ra",
+    "stats.totalMessages": "Tổng số tin nhắn",
+    "stats.dataPeriod": "Chu kỳ dữ liệu",
+    "stats.tokenConsumption": "🔢 Tiêu thụ Token",
+    "stats.avgResponseTime": "⏱️ Thời gian phản hồi TB",
+    "stats.sessionList": "📋 Danh sách phiên",
+    "stats.home": "← Trang chủ",
+    "stats.missingAgent": "Thiếu tham số agent",
+    "stats.noResponseData": "Chưa có dữ liệu thời gian phản hồi",
+    "stats.selectAgent": "Chọn một bot để xem thống kê tin nhắn",
+    "stats.backToAgents": "← Quay lại danh sách bot",
+
+    // sessions page
+    "sessions.title": "Danh sách phiên của",
+    "sessions.sessionCount": "phiên",
+    "sessions.totalToken": "Tổng Token",
+    "sessions.missingAgent": "Thiếu tham số agent",
+    "sessions.type.main": "Phiên chính",
+    "sessions.type.feishu-dm": "Feishu tin nhắn riêng",
+    "sessions.type.feishu-group": "Feishu nhóm",
+    "sessions.type.discord-dm": "Discord tin nhắn riêng",
+    "sessions.type.discord-channel": "Discord kênh",
+    "sessions.type.telegram-dm": "Telegram tin nhắn riêng",
+    "sessions.type.telegram-group": "Telegram nhóm",
+    "sessions.type.whatsapp-dm": "WhatsApp tin nhắn riêng",
+    "sessions.type.whatsapp-group": "WhatsApp nhóm",
+    "sessions.type.cron": "Tác vụ định kỳ",
+    "sessions.type.unknown": "Không xác định",
+    "sessions.test": "Kiểm thử",
+    "sessions.testing": "Đang kiểm thử...",
+    "sessions.testOk": "✅ Bình thường",
+    "sessions.testFail": "❌ Bất thường",
+    "sessions.testReply": "Phản hồi",
+    "sessions.testTime": "Thời gian",
+    "sessions.context": "Ngữ cảnh",
+    "sessions.selectAgent": "Chọn một bot để xem danh sách phiên",
+    "sessions.testAll": "🧪 Kiểm thử tất cả",
+    "sessions.testingAll": "⏳ Đang kiểm thử...",
+    "sessions.testHint": "Kiểm thử chỉ xác minh khả năng phản hồi của Agent. Tin nhắn sẽ không hiển thị trong Feishu/Discord.",
+    "sessions.testAllResult": "Kiểm thử hoàn tất",
+    "sessions.testAllOk": "Đạt",
+    "sessions.testAllFail": "Thất bại",
+    "sessions.backToAgents": "← Quay lại danh sách bot",
+
+    // skills page
+    "skills.title": "🧩 Quản lý kỹ năng",
+    "skills.count": "kỹ năng",
+    "skills.builtin": "Tích hợp",
+    "skills.extension": "Mở rộng",
+    "skills.custom": "Tùy chỉnh",
+    "skills.all": "Tất cả",
+    "skills.search": "Tìm kiếm kỹ năng...",
+    "skills.showing": "Đang hiển thị",
+    "skills.unit": "cái",
+    "skills.noDesc": "Không có mô tả",
+    "skills.source.builtin": "Tích hợp",
+    "skills.source.custom": "Tùy chỉnh",
+    "skills.viewSource": "Xem SKILL.md",
+    "skills.contentTitle": "Nội dung SKILL.md",
+    "skills.loadingContent": "Đang tải nội dung kỹ năng...",
+    "skills.contentLoadFailed": "Tải nội dung kỹ năng thất bại",
+
+    // gateway status
+    "gateway.healthy": "Gateway hoạt động bình thường",
+    "gateway.unhealthy": "Gateway bất thường",
+    "gateway.fetchError": "Không thể kiểm tra trạng thái Gateway",
+
+    // pixel office
+    "pixelOffice.title": "Văn phòng OpenClaw Agents",
+    "pixelOffice.editMode": "Chỉnh sửa bố cục",
+    "pixelOffice.exitEdit": "Thoát chỉnh sửa",
+    "pixelOffice.save": "Lưu",
+    "pixelOffice.reset": "Đặt lại",
+    "pixelOffice.undo": "Hoàn tác",
+    "pixelOffice.redo": "Làm lại",
+    "pixelOffice.sound": "Âm thanh",
+    "pixelOffice.resetView": "Đặt lại giao diện",
+    "pixelOffice.state.working": "Đang làm việc",
+    "pixelOffice.state.idle": "Đang rảnh",
+    "pixelOffice.state.offline": "Ngoại tuyến",
+    "pixelOffice.state.waiting": "Đang chờ",
+    "pixelOffice.tempWorker": "Tạm thời",
+    "pixelOffice.tempWorker.source": "Nguồn nhân viên tạm",
+    "pixelOffice.tempWorker.createdBy": "đã tạo subagent",
+    "pixelOffice.broadcast.online": "đã lên mạng",
+    "pixelOffice.broadcast.offline": "đã ngoại tuyến",
+    "pixelOffice.heatmap.title": "Biểu đồ nhiệt hoạt động Agent",
+    "pixelOffice.heatmap.messages": "tin nhắn",
+    "pixelOffice.idleRank.title": "Bảng xếp hạng lười biếng",
+    "pixelOffice.idleRank.online": "Trực tuyến",
+    "pixelOffice.idleRank.active": "Hoạt động",
+    "pixelOffice.idleRank.idle": "Nghỉ ngơi",
+    "pixelOffice.serverStatus.checking": "Đang kiểm tra trạng thái máy chủ...",
+    "pixelOffice.serverStatus.healthy": "Dịch vụ bình thường",
+    "pixelOffice.serverStatus.degraded": "Dịch vụ suy giảm",
+    "pixelOffice.serverStatus.down": "Dịch vụ gặp sự cố",
+    "pixelOffice.serverStatus.unknown": "Trạng thái không xác định",
+    "pixelOffice.serverStatus.fetchFailed": "Kiểm tra trạng thái thất bại",
+    "pixelOffice.gatewaySre.name": "Kỹ sư trực ca",
+    "pixelOffice.gatewaySre.statusLabel": "Trạng thái Gateway",
+    "pixelOffice.gatewaySre.responseMs": "Thời gian kiểm tra",
+    "pixelOffice.gatewaySre.status.unknown": "Đang giám sát",
+    "pixelOffice.gatewaySre.status.healthy": "Khỏe mạnh",
+    "pixelOffice.gatewaySre.status.degraded": "Suy giảm",
+    "pixelOffice.gatewaySre.status.down": "Sự cố",
+    "pixelOffice.gatewaySre.tip.unknown": "Đang chờ dữ liệu sức khỏe gateway",
+    "pixelOffice.gatewaySre.tip.healthy": "Gateway hoạt động tốt",
+    "pixelOffice.gatewaySre.tip.degraded": "Gateway suy giảm: độ trễ cao",
+    "pixelOffice.gatewaySre.tip.down": "Gateway gặp sự cố",
+  },
 };
 
 interface I18nContextType {
@@ -878,18 +1490,31 @@ interface I18nContextType {
 }
 
 const I18nContext = createContext<I18nContextType>({
-  locale: "zh",
+  locale: "vi",
   setLocale: () => {},
   t: (key) => key,
 });
 
+function detectBrowserLocale(): Locale {
+  const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const lang of langs) {
+    const l = lang.toLowerCase();
+    if (l.startsWith('zh-tw') || l.startsWith('zh-hant') || l.startsWith('zh-hk') || l.startsWith('zh-mo')) return 'zh-TW';
+    if (l.startsWith('zh')) return 'zh';
+    if (l.startsWith('en')) return 'en';
+  }
+  return 'zh';
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("zh");
+  const [locale, setLocaleState] = useState<Locale>("vi");
 
   useEffect(() => {
     const saved = localStorage.getItem("locale") as Locale;
-    if (saved && (saved === "zh-TW" || saved === "zh" || saved === "en")) {
+    if (saved && (saved === "vi" || saved === "zh-TW" || saved === "zh" || saved === "en")) {
       setLocaleState(saved);
+    } else {
+      setLocaleState(detectBrowserLocale());
     }
   }, []);
 
@@ -901,7 +1526,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const t = useCallback(
-    (key: string) => translations[locale]?.[key] ?? translations.zh[key] ?? key,
+    (key: string) => translations[locale]?.[key] ?? translations.vi[key] ?? translations.zh[key] ?? key,
     [locale]
   );
 
@@ -916,6 +1541,19 @@ export function useI18n() {
   return useContext(I18nContext);
 }
 
+export function localeToBcp47(locale: Locale): string {
+  switch (locale) {
+    case "en":
+      return "en-US";
+    case "zh-TW":
+      return "zh-TW";
+    case "vi":
+      return "vi-VN";
+    default:
+      return "zh-CN";
+  }
+}
+
 export function LanguageSwitcher() {
   const { locale, setLocale } = useI18n();
   return (
@@ -924,6 +1562,7 @@ export function LanguageSwitcher() {
       onChange={(e) => setLocale(e.target.value as Locale)}
       className="px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs font-medium hover:border-[var(--accent)] transition cursor-pointer text-[var(--text)]"
     >
+      <option value="vi">Tiếng Việt</option>
       <option value="zh-TW">繁體中文</option>
       <option value="zh">简体中文</option>
       <option value="en">English</option>

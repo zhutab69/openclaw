@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build && powershell -ExecutionPolicy Bypass -File ./post-build.ps1",
-    "start": "next start"
+    "start": "next start",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.0.0",
@@ -18,5 +19,8 @@
     "react-dom": "^19.0.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.1"
   }
 }
