@@ -1,6 +1,7 @@
 // lib/agents.ts
-import { readFileSync, existsSync, readdirSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
+import { getOpenClawInstances } from '@/lib/openclaw-paths';
 
 export interface AgentStatus {
   id: string;
@@ -13,31 +14,41 @@ export interface AgentStatus {
   lastActive: string;
 }
 
+/**
+ * 读取所有 OpenClaw 实例的 agent 列表（多实例）。
+ * 数据源唯一为各实例 openclaw.json 的 agents.list（不硬编码）。
+ * 同名 agent 跨实例去重，名称/图标遵循 project-rules 2.3 优先级。
+ */
 export function getAgents(): AgentStatus[] {
-  const configPath = join(process.env.HOME || '', '.openclaw/openclaw.json');
-  
-  if (!existsSync(configPath)) {
-    return [];
+  const byId = new Map<string, AgentStatus>();
+
+  for (const instance of getOpenClawInstances()) {
+    const configPath = instance.configPath;
+    if (!existsSync(configPath)) continue;
+
+    let config: any = {};
+    try {
+      config = JSON.parse(readFileSync(configPath, 'utf-8'));
+    } catch {
+      continue;
+    }
+
+    const list = Array.isArray(config?.agents?.list) ? config.agents.list : [];
+    for (const agent of list) {
+      if (!agent || typeof agent.id !== 'string' || !agent.id) continue;
+      if (byId.has(agent.id)) continue; // 已从更靠前的实例收录
+      byId.set(agent.id, {
+        id: agent.id,
+        name: agent.name || agent.identity?.name || agent.id,
+        emoji: agent.identity?.emoji || agent.emoji || '🤖',
+        status: 'idle',
+        mood: 'neutral',
+        currentTask: '等待指令',
+        uptime: 0,
+        lastActive: new Date().toISOString(),
+      });
+    }
   }
-  
-  let config: any = {};
-  try {
-    config = JSON.parse(readFileSync(configPath, 'utf-8'));
-  } catch {
-    return [];
-  }
-  
-  // 从配置中提取 Agent 信息
-  const agents = Object.entries(config.agents || {}).map(([id, agent]: [string, any]) => ({
-    id,
-    name: agent.name || id,
-    emoji: agent.emoji || '🤖',
-    status: 'idle' as const,
-    mood: 'neutral' as const,
-    currentTask: '等待指令',
-    uptime: 0,
-    lastActive: new Date().toISOString(),
-  }));
-  
-  return agents;
+
+  return Array.from(byId.values());
 }
