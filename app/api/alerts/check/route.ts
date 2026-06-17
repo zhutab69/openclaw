@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath, getOpenClawInstances } from "@/lib/openclaw-paths";
 const ALERTS_CONFIG_PATH = path.join(OPENCLAW_HOME, "alerts.json");
 
 interface AlertRule {
@@ -326,51 +326,54 @@ async function checkBotResponseAlerts(config: AlertConfig) {
   const rule = config.rules.find(r => r.id === "bot_no_response");
   if (!rule?.enabled) return results;
 
-  const agentsDir = path.join(OPENCLAW_HOME, "agents");
-  let agentIds: string[] = [];
-  try {
-    agentIds = fs.readdirSync(agentsDir).filter(f => 
-      fs.statSync(path.join(agentsDir, f)).isDirectory()
-    );
-  } catch { return results; }
-
-  // 如果配置了 targetAgents，只检测指定的机器人
+  // 多实例：遍历所有 .openclaw* 实例下的 agent，按 agentId 合并取最近活跃时间
   const targetAgents = rule.targetAgents;
-  if (targetAgents && targetAgents.length > 0) {
-    agentIds = agentIds.filter(id => targetAgents.includes(id));
+  const lastActivityByAgent = new Map<string, number>();
+  for (const instance of getOpenClawInstances()) {
+    let ids: string[] = [];
+    try {
+      ids = fs.readdirSync(instance.agentsDir).filter(f =>
+        fs.statSync(path.join(instance.agentsDir, f)).isDirectory()
+      );
+    } catch { continue; }
+    if (targetAgents && targetAgents.length > 0) {
+      ids = ids.filter(id => targetAgents.includes(id));
+    }
+    for (const agentId of ids) {
+      const sessionsDir = path.join(instance.agentsDir, agentId, "sessions");
+      let files: string[] = [];
+      try {
+        files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl"));
+      } catch { continue; }
+
+      let lastActivity = lastActivityByAgent.get(agentId) || 0;
+      for (const file of files) {
+        const filePath = path.join(sessionsDir, file);
+        try {
+          const content = fs.readFileSync(filePath, "utf-8");
+          const lines = content.trim().split("\n");
+          for (const line of lines) {
+            try {
+              const entry = JSON.parse(line);
+              if (entry.timestamp) {
+                const ts = new Date(entry.timestamp).getTime();
+                if (ts > lastActivity) lastActivity = ts;
+              }
+            } catch {}
+          }
+        } catch {}
+      }
+      lastActivityByAgent.set(agentId, lastActivity);
+    }
   }
 
-  for (const agentId of agentIds) {
-    const sessionsDir = path.join(agentsDir, agentId, "sessions");
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl"));
-    } catch { continue; }
-
-    let lastActivity = 0;
-    for (const file of files) {
-      const filePath = path.join(sessionsDir, file);
-      try {
-        const content = fs.readFileSync(filePath, "utf-8");
-        const lines = content.trim().split("\n");
-        for (const line of lines) {
-          try {
-            const entry = JSON.parse(line);
-            if (entry.timestamp) {
-              const ts = new Date(entry.timestamp).getTime();
-              if (ts > lastActivity) lastActivity = ts;
-            }
-          } catch {}
-        }
-      } catch {}
-    }
-
-    const now = Date.now();
-    const thresholdMs = (rule.threshold || 300) * 1000;
+  const now = Date.now();
+  const thresholdMs = (rule.threshold || 300) * 1000;
+  for (const [agentId, lastActivity] of lastActivityByAgent) {
     if (lastActivity > 0 && (now - lastActivity) > thresholdMs) {
       const mins = Math.round((now - lastActivity) / 60000);
       results.push(`⚠️ Agent ${agentId} 已 ${mins} 分钟无响应`);
-      
+
       const lastAlert = config.lastAlerts?.[`${rule.id}_${agentId}`] || 0;
       if (now - lastAlert > 60000) {
         await sendAlertViaFeishu(config.receiveAgent, `Agent ${agentId} 已 ${mins} 分钟无响应`);
