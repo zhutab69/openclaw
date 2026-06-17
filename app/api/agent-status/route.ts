@@ -181,11 +181,29 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string,
   return { agentId, instanceName, state, lastActive };
 }
 
+// 状态优先级：working > online > idle > offline
+const STATE_RANK: Record<AgentState, number> = { working: 3, online: 2, idle: 1, offline: 0 };
+
+// 从所有实例的 openclaw.json 收集已配置的 agent id（唯一数据源，用于过滤 null 等垃圾目录）
+function getConfiguredAgentIds(instances: ReturnType<typeof getOpenClawInstances>): Set<string> {
+  const ids = new Set<string>();
+  for (const inst of instances) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(inst.configPath, "utf-8"));
+      const list = Array.isArray(cfg?.agents?.list) ? cfg.agents.list : [];
+      for (const a of list) {
+        if (a && typeof a.id === "string" && a.id) ids.add(a.id);
+      }
+    } catch {}
+  }
+  return ids;
+}
+
 export async function GET() {
   try {
     const instances = getOpenClawInstances();
     const agentPorts = readAgentPorts();
-    const allStatuses: AgentStatus[] = [];
+    const configuredIds = getConfiguredAgentIds(instances);
 
     // 首先检查所有端口状态（并行）
     const portChecks = new Map<string, boolean>();
@@ -201,6 +219,9 @@ export async function GET() {
     
     await Promise.all(portCheckPromises);
 
+    // 跨实例按 agentId 去重：同一 agent 可能在多个实例存在（如 main 在每个实例都有目录）
+    const deduped = new Map<string, AgentStatus>();
+
     // 遍历所有 OpenClaw 实例
     for (const instance of instances) {
       const agentsDir = instance.agentsDir;
@@ -215,6 +236,9 @@ export async function GET() {
       }
 
       for (const agentId of agentIds) {
+        // 仅保留已配置的 agent，过滤 null 等非法目录
+        if (configuredIds.size > 0 && !configuredIds.has(agentId)) continue;
+
         const status = getAgentState(agentId, instance.name, agentsDir, agentPorts);
         
         // 如果端口在监听但状态是 offline，改为 online
@@ -222,12 +246,22 @@ export async function GET() {
           status.state = "online";
           status.lastActive = Date.now();
         }
-        
-        allStatuses.push(status);
+
+        // 去重合并：取状态更好的；同状态取 lastActive 更新的
+        const existing = deduped.get(agentId);
+        if (!existing) {
+          deduped.set(agentId, status);
+        } else {
+          const newRank = STATE_RANK[status.state] ?? 0;
+          const oldRank = STATE_RANK[existing.state] ?? 0;
+          if (newRank > oldRank || (newRank === oldRank && (status.lastActive || 0) > (existing.lastActive || 0))) {
+            deduped.set(agentId, status);
+          }
+        }
       }
     }
 
-    return NextResponse.json({ statuses: allStatuses });
+    return NextResponse.json({ statuses: Array.from(deduped.values()) });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
