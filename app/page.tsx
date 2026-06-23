@@ -221,6 +221,63 @@ function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height
   );
 }
 
+// Token 趋势图（双 Y 轴：左轴=Input 蓝，右轴=Output 绿；各自独立缩放，避免 Output 因数量级远小于 Input 而被压成 0 线）
+function TokenTrendChart({ data, height = 180, t }: { data: DayStat[]; height?: number; t: TFunc }) {
+  if (data.length === 0) return <div className="flex items-center justify-center h-32 text-[var(--text-muted)] text-sm">{t("common.noData")}</div>;
+
+  const pad = { top: 16, right: 56, bottom: 50, left: 56 };
+  const width = Math.max(500, data.length * 56 + pad.left + pad.right);
+  const chartW = width - pad.left - pad.right;
+  const chartH = height - pad.top - pad.bottom;
+
+  const maxIn = Math.max(...data.map(d => d.inputTokens), 1);
+  const maxOut = Math.max(...data.map(d => d.outputTokens), 1);
+
+  const fracs = Array.from({ length: 5 }, (_, i) => i / 4);
+  function toX(i: number) { return pad.left + (i / (data.length - 1 || 1)) * chartW; }
+  function toYIn(v: number) { return pad.top + chartH - (v / maxIn) * chartH; }
+  function toYOut(v: number) { return pad.top + chartH - (v / maxOut) * chartH; }
+
+  const inPoints = data.map((d, i) => `${toX(i)},${toYIn(d.inputTokens)}`).join(" ");
+  const outPoints = data.map((d, i) => `${toX(i)},${toYOut(d.outputTokens)}`).join(" ");
+
+  return (
+    <div className="overflow-x-auto">
+      <svg width={width} height={height} className="text-[var(--text-muted)]">
+        {fracs.map((f, i) => {
+          const y = pad.top + chartH - f * chartH;
+          return (
+            <g key={i}>
+              <line x1={pad.left} y1={y} x2={width - pad.right} y2={y} stroke="currentColor" opacity={0.12} />
+              <text x={pad.left - 8} y={y + 4} textAnchor="end" fontSize={10} fill="#3b82f6">{formatTokens(Math.round(maxIn * f))}</text>
+              <text x={width - pad.right + 8} y={y + 4} textAnchor="start" fontSize={10} fill="#10b981">{formatTokens(Math.round(maxOut * f))}</text>
+            </g>
+          );
+        })}
+        <polyline points={inPoints} fill="none" stroke="#3b82f6" strokeWidth={2} opacity={0.85} />
+        <polyline points={outPoints} fill="none" stroke="#10b981" strokeWidth={2} opacity={0.85} />
+        {data.map((d, i) => (
+          <circle key={`in-${i}`} cx={toX(i)} cy={toYIn(d.inputTokens)} r={3} fill="#3b82f6" opacity={0.9}>
+            <title>{`${d.date} Input: ${formatTokens(d.inputTokens)}`}</title>
+          </circle>
+        ))}
+        {data.map((d, i) => (
+          <circle key={`out-${i}`} cx={toX(i)} cy={toYOut(d.outputTokens)} r={3} fill="#10b981" opacity={0.9}>
+            <title>{`${d.date} Output: ${formatTokens(d.outputTokens)}`}</title>
+          </circle>
+        ))}
+        {data.map((d, i) => (
+          <text key={`x-${i}`} x={toX(i)} y={height - pad.bottom + 16} textAnchor="middle" fontSize={9} fill="currentColor"
+            transform={`rotate(-30, ${toX(i)}, ${height - pad.bottom + 16})`}>{d.date.slice(5)}</text>
+        ))}
+        <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + chartH} stroke="#3b82f6" opacity={0.35} />
+        <line x1={width - pad.right} y1={pad.top} x2={width - pad.right} y2={pad.top + chartH} stroke="#10b981" opacity={0.35} />
+        <line x1={pad.left} y1={pad.top + chartH} x2={width - pad.right} y2={pad.top + chartH} stroke="currentColor" opacity={0.25} />
+      </svg>
+    </div>
+  );
+}
+
 export default function Home() {
   const { t, locale } = useI18n();
   const [data, setData] = useState<ConfigData | null>(cachedHomeData);
@@ -856,14 +913,11 @@ export default function Home() {
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-xs text-[var(--text-muted)]">{t("home.tokenTrend")}</span>
                     <div className="flex items-center gap-3 text-[10px]">
-                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Input</span>
-                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Output</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Input ({t("home.leftAxis")})</span>
+                      <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Output ({t("home.rightAxis")})</span>
                     </div>
                   </div>
-                  <TrendChart data={currentData} lines={[
-                    { key: "inputTokens", color: "#3b82f6", label: "Input" },
-                    { key: "outputTokens", color: "#10b981", label: "Output" },
-                  ]} t={t} />
+                  <TokenTrendChart data={currentData} t={t} />
                 </div>
                 {statsRange === "daily" && (
                   <div>
