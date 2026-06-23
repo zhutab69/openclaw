@@ -1,5 +1,5 @@
 // lib/daily.ts
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { getOpenClawInstances } from '@/lib/openclaw-paths';
 
@@ -46,24 +46,59 @@ function parseMemoryMarkdown(content: string, instanceName: string): DailyItem[]
   return items;
 }
 
+const DATED_RE = /^(\d{4}-\d{2}-\d{2})\.md$/;
+
 /**
- * 聚合所有 OpenClaw 实例当天的 memory 清单（多实例）。
- * 每个实例的记忆在 <instance.path>/workspace/memory/{today}.md，按 agent(实例) 标注来源。
+ * 在某实例的 memory 目录中找出要展示的记忆文件：
+ * 优先今天；没有今天就用最近的一个 YYYY-MM-DD.md（排除 archive/dream-log/procedures 等非日期文件）。
  */
-export function getTodayItems(): DailyItem[] {
+function findMemoryFile(memoryDir: string, today: string): { path: string; date: string } | null {
+  const todayPath = join(memoryDir, `${today}.md`);
+  if (existsSync(todayPath)) return { path: todayPath, date: today };
+  try {
+    const dated = readdirSync(memoryDir)
+      .map((f) => {
+        const m = f.match(DATED_RE);
+        return m ? m[1] : null;
+      })
+      .filter((d): d is string => Boolean(d))
+      .sort();
+    if (dated.length > 0) {
+      const latest = dated[dated.length - 1];
+      return { path: join(memoryDir, `${latest}.md`), date: latest };
+    }
+  } catch {
+    // dir missing
+  }
+  return null;
+}
+
+/**
+ * 聚合所有 OpenClaw 实例的当日记忆；今天没有则回退到最近一天的记忆文件。
+ * 返回所用记忆的实际日期（date），供页面展示，避免"今天无记录"长期空白。
+ */
+export function getDailyReport(): { items: DailyItem[]; date: string } {
   const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
   const items: DailyItem[] = [];
+  let resolvedDate = '';
 
   for (const instance of getOpenClawInstances()) {
-    const dailyPath = join(instance.path, 'workspace', 'memory', `${today}.md`);
-    if (!existsSync(dailyPath)) continue;
+    const memDir = join(instance.path, 'workspace', 'memory');
+    const mf = findMemoryFile(memDir, today);
+    if (!mf) continue;
     try {
-      const content = readFileSync(dailyPath, 'utf-8');
+      const content = readFileSync(mf.path, 'utf-8');
       items.push(...parseMemoryMarkdown(content, instance.name));
+      if (mf.date > resolvedDate) resolvedDate = mf.date;
     } catch {
       // skip unreadable instance memory
     }
   }
 
-  return items;
+  return { items, date: items.length > 0 ? resolvedDate || today : today };
+}
+
+// 向后兼容
+export function getTodayItems(): DailyItem[] {
+  return getDailyReport().items;
 }

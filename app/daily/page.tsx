@@ -13,6 +13,7 @@ interface DailyItem {
 function DailyBoard() {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<DailyItem[]>([]);
+  const [reportDate, setReportDate] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [speaking, setSpeaking] = useState(false);
   const [utterance, setUtterance] = useState<SpeechSynthesisUtterance | null>(null);
@@ -23,6 +24,7 @@ function DailyBoard() {
         const res = await fetch('/api/daily');
         const data = await res.json();
         setItems(data.items || []);
+        setReportDate(data.date || '');
       } catch (error) {
         console.error('Failed to fetch daily:', error);
       } finally {
@@ -66,19 +68,21 @@ function DailyBoard() {
     window.speechSynthesis.speak(u);
   };
 
-  const today = new Date().toLocaleDateString(localeToBcp47(locale), {
+  const todayStr = new Date().toISOString().split('T')[0];
+  const displayDate = (reportDate ? new Date(reportDate + 'T00:00:00') : new Date()).toLocaleDateString(localeToBcp47(locale), {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
     weekday: 'long',
   });
+  const isStaleReport = Boolean(reportDate) && reportDate !== todayStr;
 
   return (
     <main className="min-h-screen p-4 md:p-8 max-w-3xl mx-auto">
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold">📅 {t('daily.title')}</h1>
-          <p className="text-sm text-[var(--text-muted)] mt-1">{today}</p>
+          <p className="text-sm text-[var(--text-muted)] mt-1">{displayDate}{isStaleReport ? ` · ${t('daily.latestRecord')}` : ''}</p>
         </div>
         <div className="flex gap-2">
           <button

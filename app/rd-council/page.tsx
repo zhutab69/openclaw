@@ -77,11 +77,11 @@ function isFutureTimestamp(ts?: string | null, now = new Date()): boolean {
   return !Number.isNaN(date.getTime()) && date.getTime() > now.getTime();
 }
 
-function getDecisionLabel(decision: CouncilDecision | null): string {
-  if (decision === "approved") return "Approved";
-  if (decision === "rejected") return "Rejected";
-  if (decision === "snoozed") return "Snoozed";
-  return "Undecided";
+function getDecisionLabel(decision: CouncilDecision | null, t: any): string {
+  if (decision === "approved") return t("rdc.decisionApproved");
+  if (decision === "rejected") return t("rdc.decisionRejected");
+  if (decision === "snoozed") return t("rdc.decisionSnoozed");
+  return t("rdc.decisionUndecided");
 }
 
 function getActionLabel(decision: CouncilDecision): string {
@@ -123,7 +123,7 @@ function getConfidenceTone(confidence: CouncilConfidence | undefined): string {
   return "bg-slate-200 text-slate-700";
 }
 
-function summarizeOperatorState(item: CouncilItem, now = new Date()) {
+function summarizeOperatorState(item: CouncilItem, t: any, now = new Date()) {
   const latestDecision =
     item.decision_history?.[item.decision_history.length - 1] ??
     (item.decision
@@ -138,27 +138,27 @@ function summarizeOperatorState(item: CouncilItem, now = new Date()) {
   const workOrderId = item.work_order_id ?? item.work_order_handoff_id ?? null;
   const hiddenUntil = item.hidden_until ?? item.snooze_until ?? null;
   const badges: Array<{ label: string; className: string }> = [];
-  let summary = "Awaiting operator decision";
+  let summary = t("rdc.awaitingDecision");
 
   if (item.decision === "approved") {
-    summary = workOrderId ? "Approved and handed off" : "Approved";
-    badges.push({ label: "Approved", className: "bg-emerald-100 text-emerald-800" });
+    summary = workOrderId ? t("rdc.approvedHandoff") : t("rdc.decisionApproved");
+    badges.push({ label: t("rdc.decisionApproved"), className: "bg-emerald-100 text-emerald-800" });
     if (workOrderId) {
-      badges.push({ label: "Work order ready", className: "bg-emerald-100 text-emerald-800" });
+      badges.push({ label: t("rdc.workOrderReady"), className: "bg-emerald-100 text-emerald-800" });
     }
   } else if (item.decision === "rejected") {
-    summary = "Rejected";
-    badges.push({ label: "Rejected", className: "bg-rose-100 text-rose-800" });
+    summary = t("rdc.decisionRejected");
+    badges.push({ label: t("rdc.decisionRejected"), className: "bg-rose-100 text-rose-800" });
   } else if (item.decision === "snoozed" || item.is_hidden) {
-    summary = item.is_hidden ? "Snoozed and hidden" : "Snoozed";
+    summary = item.is_hidden ? t("rdc.snoozedHidden") : t("rdc.decisionSnoozed");
     if (item.decision === "snoozed") {
-      badges.push({ label: "Snoozed", className: "bg-amber-100 text-amber-900" });
+      badges.push({ label: t("rdc.decisionSnoozed"), className: "bg-amber-100 text-amber-900" });
     }
     if (item.is_hidden) {
-      badges.push({ label: "Hidden", className: "bg-slate-200 text-slate-700" });
+      badges.push({ label: t("rdc.hidden"), className: "bg-slate-200 text-slate-700" });
     }
   } else {
-    badges.push({ label: "Undecided", className: "bg-slate-200 text-slate-700" });
+    badges.push({ label: t("rdc.decisionUndecided"), className: "bg-slate-200 text-slate-700" });
   }
 
   return {
@@ -181,7 +181,7 @@ function summarizeOperatorState(item: CouncilItem, now = new Date()) {
   };
 }
 
-function getActionAvailability(item: CouncilItem, now = new Date()) {
+function getActionAvailability(item: CouncilItem, t: any, now = new Date()) {
   const hiddenUntil = item.hidden_until ?? item.snooze_until ?? null;
   const hiddenUntilFuture = isFutureTimestamp(hiddenUntil, now);
   const workOrderId = item.work_order_id ?? item.work_order_handoff_id ?? null;
@@ -191,40 +191,40 @@ function getActionAvailability(item: CouncilItem, now = new Date()) {
       item.decision === "approved"
         ? {
             disabled: true,
-            label: "Approved",
+            label: t("rdc.decisionApproved"),
             reason: workOrderId
-              ? `Already approved and handed off to work order ${workOrderId}.`
-              : "Already approved.",
+              ? `${t("rdc.alreadyApprovedHandoff")} ${workOrderId}`
+              : t("rdc.alreadyApproved"),
           }
         : {
             disabled: false,
-            label: "Approve",
+            label: t("rdc.btnApprove"),
             reason: null,
           },
     rejected:
       item.decision === "rejected"
         ? {
             disabled: true,
-            label: "Rejected",
-            reason: "Already rejected.",
+            label: t("rdc.decisionRejected"),
+            reason: t("rdc.alreadyRejected"),
           }
         : {
             disabled: false,
-            label: "Reject",
+            label: t("rdc.btnReject"),
             reason: null,
           },
     snoozed:
       item.is_hidden || hiddenUntilFuture || item.decision === "snoozed"
         ? {
             disabled: true,
-            label: hiddenUntil ? `Snoozed until ${formatTimestamp(hiddenUntil)}` : "Hidden",
+            label: hiddenUntil ? `${t("rdc.snoozedUntil")} ${formatTimestamp(hiddenUntil)}` : t("rdc.hidden"),
             reason: hiddenUntil
-              ? `Item is hidden until ${formatTimestamp(hiddenUntil)}.`
-              : "Item is already hidden.",
+              ? `${t("rdc.hiddenUntilReason")} ${formatTimestamp(hiddenUntil)}`
+              : t("rdc.alreadyHidden"),
           }
         : {
             disabled: false,
-            label: "Snooze 7d",
+            label: t("rdc.btnSnooze"),
             reason: null,
           },
   };
@@ -246,8 +246,8 @@ function Card({
   const [expanded, setExpanded] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const decisionHistory = item.decision_history ?? [];
-  const operatorState = summarizeOperatorState(item);
-  const actionAvailability = getActionAvailability(item);
+  const operatorState = summarizeOperatorState(item, t);
+  const actionAvailability = getActionAvailability(item, t);
   const disabledReasons = Object.values(actionAvailability)
     .map((action) => action.reason)
     .filter((reason): reason is string => Boolean(reason));
@@ -274,7 +274,7 @@ function Card({
             </span>
           )}
           <span className={`text-xs px-2 py-0.5 rounded-full ${getConfidenceTone(operatorState.evidenceConfidence)}`}>
-            {(operatorState.evidenceConfidence ?? "medium").toUpperCase()} confidence
+            {(operatorState.evidenceConfidence ?? "medium").toUpperCase()} {t("rdc.confidenceWord")}
             {typeof operatorState.evidenceConfidenceScore === "number" ? ` ${operatorState.evidenceConfidenceScore.toFixed(3)}` : ""}
           </span>
           {operatorState.badges.map((badge) => (
@@ -300,62 +300,62 @@ function Card({
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className="border border-[var(--border)] rounded-lg p-3 space-y-2">
-          <div className="text-xs font-semibold text-[var(--text-muted)]">Operator State</div>
+          <div className="text-xs font-semibold text-[var(--text-muted)]">{t("rdc.operatorState")}</div>
           <div className="text-sm font-medium text-[var(--text)]">{operatorState.summary}</div>
           <div className="text-xs text-[var(--text-muted)]">
-            Decision: {getDecisionLabel(item.decision)}
+            {t("rdc.decision")}: {getDecisionLabel(item.decision, t)}
             {item.decision_at ? ` on ${formatTimestamp(item.decision_at)}` : ""}
           </div>
           {operatorState.workOrderId && (
             <div className="text-xs text-[var(--text-muted)]">
-              Work order: <span className="text-[var(--text)]">{operatorState.workOrderId}</span>
+              {t("rdc.workOrderField")}: <span className="text-[var(--text)]">{operatorState.workOrderId}</span>
             </div>
           )}
           {operatorState.hiddenUntil && (
             <div className="text-xs text-[var(--text-muted)]">
-              Hidden until: <span className="text-[var(--text)]">{formatTimestamp(operatorState.hiddenUntil)}</span>
+              {t("rdc.hiddenUntilField")}: <span className="text-[var(--text)]">{formatTimestamp(operatorState.hiddenUntil)}</span>
             </div>
           )}
           {operatorState.historyCount > 0 && operatorState.latestDecision && (
             <div className="text-xs text-[var(--text-muted)]">
-              History: {operatorState.historyCount} entr{operatorState.historyCount === 1 ? "y" : "ies"}
+              {t("rdc.historyField")}: {operatorState.historyCount} entr{operatorState.historyCount === 1 ? "y" : "ies"}
               {operatorState.latestDecision.actor ? `, latest by ${operatorState.latestDecision.actor}` : ""}
               {operatorState.latestDecision.at ? ` at ${formatTimestamp(operatorState.latestDecision.at)}` : ""}
             </div>
           )}
           {operatorState.latestDecision?.note && (
             <div className="text-xs text-[var(--text-muted)]">
-              Latest note: {operatorState.latestDecision.note}
+              {t("rdc.latestNoteField")}: {operatorState.latestDecision.note}
             </div>
           )}
         </div>
 
         <div className="border border-[var(--border)] rounded-lg p-3 space-y-2">
-          <div className="text-xs font-semibold text-[var(--text-muted)]">Evidence Telemetry</div>
+          <div className="text-xs font-semibold text-[var(--text-muted)]">{t("rdc.evidenceTelemetry")}</div>
           <div className="grid grid-cols-2 gap-2 text-xs text-[var(--text-muted)]">
             <div>
-              Confidence: <span className="text-[var(--text)]">{operatorState.evidenceConfidence ?? "unknown"}</span>
+              {t("rdc.confidenceField")}: <span className="text-[var(--text)]">{operatorState.evidenceConfidence ?? t("rdc.unknown")}</span>
             </div>
             <div>
-              Recurrence: <span className="text-[var(--text)]">{operatorState.recurrenceCount}</span>
+              {t("rdc.recurrenceField")}: <span className="text-[var(--text)]">{operatorState.recurrenceCount}</span>
             </div>
             <div>
-              Source IDs: <span className="text-[var(--text)]">{operatorState.sourceCount}</span>
+              {t("rdc.sourceIdsField")}: <span className="text-[var(--text)]">{operatorState.sourceCount}</span>
             </div>
             <div>
-              Staleness: <span className="text-[var(--text)]">{operatorState.stalenessDays ?? "n/a"}d</span>
+              {t("rdc.stalenessField")}: <span className="text-[var(--text)]">{operatorState.stalenessDays ?? "n/a"}d</span>
             </div>
           </div>
           {item.evidence_telemetry?.most_recent_at && (
             <div className="text-xs text-[var(--text-muted)]">
-              Most recent signal: <span className="text-[var(--text)]">{formatTimestamp(item.evidence_telemetry.most_recent_at)}</span>
+              {t("rdc.mostRecentField")}: <span className="text-[var(--text)]">{formatTimestamp(item.evidence_telemetry.most_recent_at)}</span>
             </div>
           )}
           {item.evidence_telemetry?.evidence_snippets && item.evidence_telemetry.evidence_snippets.length > 0 && (
             <div className="space-y-1">
               {item.evidence_telemetry.evidence_snippets.slice(0, 3).map((snippet, index) => (
                 <div key={`${item.id}-evidence-${index}`} className="text-xs text-[var(--text-muted)]">
-                  Evidence {index + 1}: <span className="text-[var(--text)]">{snippet}</span>
+                  {t("rdc.evidenceField")} {index + 1}: <span className="text-[var(--text)]">{snippet}</span>
                 </div>
               ))}
             </div>
@@ -413,11 +413,11 @@ function Card({
 
       {decisionHistory.length > 0 && (
         <div className="border border-[var(--border)] rounded-lg p-3 space-y-2">
-          <div className="text-xs font-semibold text-[var(--text-muted)]">Decision History</div>
+          <div className="text-xs font-semibold text-[var(--text-muted)]">{t("rdc.decisionHistory")}</div>
           {decisionHistory.slice().reverse().map((entry, index) => (
             <div key={`${entry.at}-${index}`} className="text-xs text-[var(--text)]">
               <span className="font-medium">
-                {entry.decision === "approved" ? "Approved" : entry.decision === "rejected" ? "Rejected" : "Snoozed"}
+                {getDecisionLabel(entry.decision, t)}
               </span>
               <span className="mx-2 text-[var(--text-muted)]">{formatTimestamp(entry.at)}</span>
               {entry.actor && <span className="text-[var(--text-muted)]">by {entry.actor}</span>}
@@ -439,7 +439,7 @@ function Card({
             title={actionAvailability.approved.reason ?? undefined}
             className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
-            {isActionPending ? "Saving..." : actionAvailability.approved.label}
+            {isActionPending ? t("rdc.saving") : actionAvailability.approved.label}
           </button>
           <button
             onClick={() => onDecision(item.id, "rejected")}
@@ -447,7 +447,7 @@ function Card({
             title={actionAvailability.rejected.reason ?? undefined}
             className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-medium hover:bg-rose-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
-            {isActionPending ? "Saving..." : actionAvailability.rejected.label}
+            {isActionPending ? t("rdc.saving") : actionAvailability.rejected.label}
           </button>
           <button
             onClick={() => onDecision(item.id, "snoozed")}
@@ -455,7 +455,7 @@ function Card({
             title={actionAvailability.snoozed.reason ?? undefined}
             className="px-4 py-2 rounded-lg bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
-            {isActionPending ? "Saving..." : actionAvailability.snoozed.label}
+            {isActionPending ? t("rdc.saving") : actionAvailability.snoozed.label}
           </button>
         </div>
         {disabledReasons.length > 0 && (
@@ -510,7 +510,7 @@ function Card({
                 <textarea
                   className="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] text-sm text-[var(--text)]"
                   rows={2}
-                  placeholder="Optional: Why are you escalating this?"
+                  placeholder={t("rdc.escalatePlaceholder")}
                 />
               </div>
 
@@ -523,7 +523,7 @@ function Card({
                     className="flex-1 px-3 py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-medium"
                     onClick={() => {
                       setShowModal(false);
-                      alert("Normal priority item queued for next council session");
+                      alert(t("rdc.normalQueued"));
                     }}
                   >
                     {t("rdc.normal")}
@@ -532,7 +532,7 @@ function Card({
                     className="flex-1 px-3 py-2 rounded-lg bg-red-600 text-white text-sm font-medium hover:bg-red-700"
                     onClick={() => {
                       setShowModal(false);
-                      alert("Urgent council session convened - memo incoming");
+                      alert(t("rdc.urgentConvened"));
                     }}
                   >
                     {t("rdc.urgent")}
