@@ -175,22 +175,25 @@ function TrendChart({ data, lines, height = 180, t }: { data: DayStat[]; lines: 
   );
 }
 
-// 响应时间趋势图
+// 响应时间趋势图（与 Token 趋势图共用同一日期轴/周期，仅在有响应数据的日期绘制点）
 function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height?: number; t: TFunc }) {
-  const filtered = data.filter(d => d.avgResponseMs > 0);
-  if (filtered.length === 0) return <div className="flex items-center justify-center h-32 text-[var(--text-muted)] text-sm">{t("home.noResponseData")}</div>;
+  if (data.length === 0 || !data.some(d => d.avgResponseMs > 0)) {
+    return <div className="flex items-center justify-center h-32 text-[var(--text-muted)] text-sm">{t("home.noResponseData")}</div>;
+  }
 
   const pad = { top: 16, right: 16, bottom: 50, left: 56 };
-  const width = Math.max(500, filtered.length * 56 + pad.left + pad.right);
+  const width = Math.max(500, data.length * 56 + pad.left + pad.right);
   const chartW = width - pad.left - pad.right;
   const chartH = height - pad.top - pad.bottom;
-  const maxVal = Math.max(...filtered.map(d => d.avgResponseMs));
+  const maxVal = Math.max(...data.map(d => d.avgResponseMs), 1);
 
   const ticks = Array.from({ length: 5 }, (_, i) => Math.round((maxVal / 4) * i));
-  function toX(i: number) { return pad.left + (i / (filtered.length - 1 || 1)) * chartW; }
+  function toX(i: number) { return pad.left + (i / (data.length - 1 || 1)) * chartW; }
   function toY(v: number) { return pad.top + chartH - (v / maxVal) * chartH; }
 
-  const points = filtered.map((d, i) => `${toX(i)},${toY(d.avgResponseMs)}`).join(" ");
+  // 仅取有响应数据的日期，但 x 坐标用其在完整日期数组中的索引，确保与 Token 图周期一致
+  const pts = data.map((d, i) => ({ i, d })).filter(p => p.d.avgResponseMs > 0);
+  const points = pts.map(p => `${toX(p.i)},${toY(p.d.avgResponseMs)}`).join(" ");
 
   return (
     <div className="overflow-x-auto">
@@ -202,12 +205,12 @@ function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height
           </g>
         ))}
         <polyline points={points} fill="none" stroke="#f59e0b" strokeWidth={2} opacity={0.85} />
-        {filtered.map((d, i) => (
-          <circle key={i} cx={toX(i)} cy={toY(d.avgResponseMs)} r={3} fill="#f59e0b" opacity={0.9}>
-            <title>{`${d.date}: ${formatMs(d.avgResponseMs)}`}</title>
+        {pts.map((p) => (
+          <circle key={p.i} cx={toX(p.i)} cy={toY(p.d.avgResponseMs)} r={3} fill="#f59e0b" opacity={0.9}>
+            <title>{`${p.d.date}: ${formatMs(p.d.avgResponseMs)}`}</title>
           </circle>
         ))}
-        {filtered.map((d, i) => (
+        {data.map((d, i) => (
           <text key={`l-${i}`} x={toX(i)} y={height - pad.bottom + 16} textAnchor="middle" fontSize={9} fill="currentColor"
             transform={`rotate(-30, ${toX(i)}, ${height - pad.bottom + 16})`}>{d.date.slice(5)}</text>
         ))}
