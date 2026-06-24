@@ -1076,7 +1076,9 @@ export async function GET() {
       const liveCronJobs = await loadCronJobs(config, openclawHome)
 
       for (const agent of agentList) {
-        let lastActive = 0
+        let lastActive = 0          // 任意 session 文件 mtime：用于"近期存活"判断（online/offline）
+        let newestJsonl = ''
+        let newestJsonlMtime = 0
         let agentSessionsDir = ''
 
         if (existsSync(agentsDir)) {
@@ -1090,16 +1092,42 @@ export async function GET() {
                 if (stat.mtimeMs > lastActive) {
                   lastActive = stat.mtimeMs
                 }
+                // 仅把"真正的会话内容文件"作为 working 判据来源
+                // （排除 sessions.json / *.lock / *.trajectory.jsonl / *.deleted.* —— 这些在启动恢复/加锁时会被刷新 mtime）
+                if (file.endsWith('.jsonl') && !file.includes('.deleted.') && !file.includes('.trajectory.')) {
+                  if (stat.mtimeMs > newestJsonlMtime) {
+                    newestJsonlMtime = stat.mtimeMs
+                    newestJsonl = filePath
+                  }
+                }
               }
             } catch {}
           }
+        }
+
+        // "working" 仅依据最近的真实消息内容时间戳，避免启动时恢复/锁文件刷新 mtime 造成误报"工作中"
+        let lastContentTs = 0
+        if (newestJsonl && (now - newestJsonlMtime) <= AGENT_WORKING_THRESHOLD_MS) {
+          try {
+            const content = await fs.readFile(newestJsonl, 'utf8')
+            const lines = content.split('\n')
+            for (let i = lines.length - 1; i >= 0 && i >= lines.length - 40; i--) {
+              const line = lines[i].trim()
+              if (!line) continue
+              try {
+                const entry = JSON.parse(line)
+                const ts = entry?.timestamp ? new Date(entry.timestamp).getTime() : 0
+                if (ts > lastContentTs) lastContentTs = ts
+              } catch {}
+            }
+          } catch {}
         }
 
         let state: 'idle' | 'working' | 'waiting' | 'online' | 'offline'
         const timeDiff = now - lastActive
         if (lastActive === 0 || timeDiff > AGENT_OFFLINE_THRESHOLD_MS) {
           state = 'offline'
-        } else if (timeDiff <= AGENT_WORKING_THRESHOLD_MS) {
+        } else if (lastContentTs > 0 && (now - lastContentTs) <= AGENT_WORKING_THRESHOLD_MS) {
           state = 'working'
         } else {
           state = 'idle'
