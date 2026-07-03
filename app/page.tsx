@@ -175,14 +175,31 @@ function TrendChart({ data, lines, height = 180, t }: { data: DayStat[]; lines: 
   );
 }
 
+// 测量容器宽度，使图表自适应铺满容器（不横向滚动），高度固定避免拉伸变形
+function useMeasuredWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setW(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w] as const;
+}
+
 // 响应时间趋势图（与 Token 趋势图共用同一日期轴/周期，仅在有响应数据的日期绘制点）
 function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height?: number; t: TFunc }) {
+  const [wrapRef, measured] = useMeasuredWidth();
   if (data.length === 0 || !data.some(d => d.avgResponseMs > 0)) {
     return <div className="flex items-center justify-center h-32 text-[var(--text-muted)] text-sm">{t("home.noResponseData")}</div>;
   }
 
   const pad = { top: 16, right: 16, bottom: 50, left: 56 };
-  const width = Math.max(500, data.length * 56 + pad.left + pad.right);
+  const width = measured > 0 ? measured : 700;
   const chartW = width - pad.left - pad.right;
   const chartH = height - pad.top - pad.bottom;
   const maxVal = Math.max(...data.map(d => d.avgResponseMs), 1);
@@ -196,8 +213,8 @@ function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height
   const points = pts.map(p => `${toX(p.i)},${toY(p.d.avgResponseMs)}`).join(" ");
 
   return (
-    <div className="overflow-x-auto">
-      <svg width={width} height={height} className="text-[var(--text-muted)]">
+    <div className="w-full" ref={wrapRef}>
+      <svg width={width} height={height} className="text-[var(--text-muted)]" style={{ display: "block" }}>
         {ticks.map((tick, i) => (
           <g key={i}>
             <line x1={pad.left} y1={toY(tick)} x2={width - pad.right} y2={toY(tick)} stroke="currentColor" opacity={0.12} />
@@ -223,10 +240,11 @@ function ResponseTrendChart({ data, height = 180, t }: { data: DayStat[]; height
 
 // Token 趋势图（双 Y 轴：左轴=Input 蓝，右轴=Output 绿；各自独立缩放，避免 Output 因数量级远小于 Input 而被压成 0 线）
 function TokenTrendChart({ data, height = 180, t }: { data: DayStat[]; height?: number; t: TFunc }) {
+  const [wrapRef, measured] = useMeasuredWidth();
   if (data.length === 0) return <div className="flex items-center justify-center h-32 text-[var(--text-muted)] text-sm">{t("common.noData")}</div>;
 
   const pad = { top: 16, right: 56, bottom: 50, left: 56 };
-  const width = Math.max(500, data.length * 56 + pad.left + pad.right);
+  const width = measured > 0 ? measured : 700;
   const chartW = width - pad.left - pad.right;
   const chartH = height - pad.top - pad.bottom;
 
@@ -242,8 +260,8 @@ function TokenTrendChart({ data, height = 180, t }: { data: DayStat[]; height?: 
   const outPoints = data.map((d, i) => `${toX(i)},${toYOut(d.outputTokens)}`).join(" ");
 
   return (
-    <div className="overflow-x-auto">
-      <svg width={width} height={height} className="text-[var(--text-muted)]">
+    <div className="w-full" ref={wrapRef}>
+      <svg width={width} height={height} className="text-[var(--text-muted)]" style={{ display: "block" }}>
         {fracs.map((f, i) => {
           const y = pad.top + chartH - f * chartH;
           return (
@@ -866,6 +884,8 @@ export default function Home() {
           </div>
           {(() => {
             const currentData = statsRange === "total" ? allStats.monthly : allStats[statsRange];
+            // 趋势图仅展示有可绘制数据的日期，剔除 token/响应时间均为 0 的空白天（不影响下方汇总卡片）
+            const chartData = currentData.filter(d => d.inputTokens > 0 || d.outputTokens > 0 || d.avgResponseMs > 0);
             let totalInput: number, totalOutput: number, totalMsgs: number;
             if (statsRange === "total") {
               // Sum all data points (use daily for accurate totals, chart uses monthly)
@@ -917,12 +937,12 @@ export default function Home() {
                       <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Output ({t("home.rightAxis")})</span>
                     </div>
                   </div>
-                  <TokenTrendChart data={currentData} t={t} />
+                  <TokenTrendChart data={chartData} t={t} />
                 </div>
                 {statsRange === "daily" && (
                   <div>
                     <span className="text-xs text-[var(--text-muted)]">{t("home.avgResponseTrend")}</span>
-                    <ResponseTrendChart data={currentData} t={t} />
+                    <ResponseTrendChart data={chartData} t={t} />
                   </div>
                 )}
               </>
