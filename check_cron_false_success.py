@@ -64,6 +64,37 @@ def resolve_db():
     return p if os.path.isfile(p) else None
 
 
+def _has_table(cur, name):
+    return cur.execute(
+        "select 1 from sqlite_master where type='table' and name=?", (name,)
+    ).fetchone() is not None
+
+
+def _load_runs(cur, since):
+    """Return [(job_id, ts_ms, status, summary)] newest first.
+
+    OpenClaw 7.x records cron runs in cron_run_logs (status 'ok'/'error').
+    OpenClaw 11.x dropped that table; cron runs live in task_runs with
+    runtime='cron', source_id=job_id and status 'succeeded'/'failed'. Status is
+    normalized to the 7.x vocabulary so the classification below is unchanged.
+    """
+    if _has_table(cur, "cron_run_logs"):
+        return list(cur.execute(
+            "select job_id, ts, status, coalesce(summary,'') "
+            "from cron_run_logs where ts >= ? order by ts desc",
+            (since,),
+        ))
+    rows = cur.execute(
+        "select source_id, max(coalesce(ended_at, created_at)) as ts, status, "
+        "max(coalesce(terminal_summary,'')) "
+        "from task_runs where runtime='cron' and coalesce(ended_at, created_at) >= ? "
+        "group by source_id, created_at, status order by ts desc",
+        (since,),
+    ).fetchall()
+    status_map = {"succeeded": "ok", "failed": "error"}
+    return [(jid, ts, status_map.get(st, st), summary) for jid, ts, st, summary in rows]
+
+
 def classify(job_id: str, ts: int, summary: str):
     """Return a reason string when the run looks like a false success, else None."""
     for pat, label in GENERIC_SIGNATURES:
@@ -104,11 +135,7 @@ def main():
         cur = con.cursor()
         names = {jid: name for jid, name in cur.execute("select job_id, name from cron_jobs")}
         since = int((time.time() - args.hours * 3600) * 1000)
-        rows = list(cur.execute(
-            "select job_id, ts, status, coalesce(summary,'') "
-            "from cron_run_logs where ts >= ? order by ts desc",
-            (since,),
-        ))
+        rows = _load_runs(cur, since)
         con.close()
     except sqlite3.Error as e:
         print(f"[cron-check] skipped: {e}")

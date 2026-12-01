@@ -2,12 +2,14 @@
 
 All configuration is read dynamically from openclaw.json:
 - Provider URLs, API keys, and model lists from models.providers
-- Sub-agent list from agents.list
+- Sub-agent list from agents.entries (OpenClaw 11.x) or agents.list (7.x)
 - Primary model from agents.defaults.model.primary
 
 No hardcoded values. If a provider is unreachable, existing config is preserved.
 """
 import urllib.request, json, os, shutil, time, glob
+
+from openclaw_compat import agent_entry, agent_list, agent_refs, session_storage
 
 HOME = os.environ["USERPROFILE"]
 MAIN_CONFIG = os.path.join(HOME, ".openclaw", "openclaw.json")
@@ -48,10 +50,8 @@ def _load_config():
 
 def _fix_agent_names(config):
     """Fix garbled agent names, emojis, and models caused by config.patch."""
-    agents = config.get("agents", {}).get("list", [])
     fixed = False
-    for agent in agents:
-        aid = agent.get("id", "")
+    for aid, agent in agent_refs(config):
         # Fix name
         correct_name = AGENT_NAMES.get(aid)
         if correct_name and agent.get("name") != correct_name:
@@ -81,8 +81,7 @@ def _load_sub_agents(config):
     """从 openclaw.json 动态读取 sub-agent 列表。"""
     profiles = _load_profiles()
     mapping = {}
-    for agent in config.get("agents", {}).get("list", []):
-        aid = agent.get("id", "")
+    for aid, _agent in agent_refs(config):
         if aid and aid != "main":
             profile = profiles.get(aid) or (aid.replace("-agent", "") if aid.endswith("-agent") else aid)
             mapping[profile] = aid
@@ -135,9 +134,13 @@ def _cleanup_sessions():
     4. Delete orphan .lock files
     5. Trim session files to SESSION_MAX_FILES (oldest deleted first)
     6. Clean orphan trajectory files
+
+    Only applies to the file-based session layout (OpenClaw 7.x). OpenClaw 11.x
+    keeps sessions in the gateway-owned SQLite database and runs its own session
+    maintenance (session.reset / session.maintenance), so those agents are skipped.
     """
     config = _load_config()
-    agents = config.get("agents", {}).get("list", [])
+    agents = agent_list(config)
     profiles = _load_profiles()
 
     # Build list of session directories to clean
@@ -161,8 +164,13 @@ def _cleanup_sessions():
     total_pending_cleared = 0
     total_deleted = 0
     total_locks = 0
+    skipped_sqlite = []
 
     for agent_id, sess_dir in session_dirs:
+        if session_storage(os.path.dirname(sess_dir)) == "sqlite":
+            skipped_sqlite.append(agent_id)
+            continue
+
         # --- Step 1: Fix sessions.json ---
         sessions_json = os.path.join(sess_dir, "sessions.json")
         if os.path.isfile(sessions_json):
@@ -359,6 +367,8 @@ def _cleanup_sessions():
         parts.append(f"locks={total_locks}")
     if parts:
         print(f"[sessions] cleanup: {', '.join(parts)}")
+    if skipped_sqlite and not parts:
+        print(f"[sessions] cleanup skipped: SQLite session storage ({len(skipped_sqlite)} agent(s), managed by OpenClaw)")
 
 
 # ============================================================
@@ -451,7 +461,15 @@ def _parse_session_by_day(filepath):
 
 
 def _update_one_rollup(sess_dir):
-    """Maintain stats-daily.json for a single agent's sessions dir."""
+    """Maintain stats-daily.json for a single agent's sessions dir.
+
+    With SQLite session storage (OpenClaw 11.x) the rollup is frozen: every
+    session that still existed at migration time was imported into SQLite, so
+    archiving the vanished .jsonl files into lockedByDay would count them twice.
+    Readers combine the frozen lockedByDay with live SQLite data instead.
+    """
+    if session_storage(os.path.dirname(sess_dir)) == "sqlite":
+        return False
     rollup_path = os.path.join(os.path.dirname(sess_dir), "stats-daily.json")
     rollup = {"lockedByDay": {}, "files": {}}
     if os.path.isfile(rollup_path):
@@ -565,10 +583,34 @@ def _split_model_assignment(assignment):
     return None, None
 
 
+def _apply_model_table(cfg, all_models_map):
+    """Write the full model table into ``agents.defaults``.
+
+    OpenClaw 11.x additionally gates model use through
+    ``agents.defaults.modelPolicy.allow``; when that list exists it is kept in
+    step with the table (wildcard entries the user added are preserved).
+    """
+    defaults = cfg.setdefault("agents", {}).setdefault("defaults", {})
+    defaults["models"] = all_models_map
+    policy = defaults.get("modelPolicy")
+    if isinstance(policy, dict) and isinstance(policy.get("allow"), list):
+        extra = [m for m in policy["allow"] if isinstance(m, str) and "*" in m]
+        policy["allow"] = list(all_models_map.keys()) + [m for m in extra if m not in all_models_map]
+
+
+def _model_policy_stale(cfg, all_models_map):
+    """True when modelPolicy.allow exists and does not cover the model table."""
+    policy = cfg.get("agents", {}).get("defaults", {}).get("modelPolicy")
+    if not isinstance(policy, dict) or not isinstance(policy.get("allow"), list):
+        return False
+    allowed = {m for m in policy["allow"] if isinstance(m, str) and "*" not in m}
+    return allowed != set(all_models_map.keys())
+
+
 def _sync_sub_agent_models(config, sub_agents, all_models_map, fallback_models, primary_model):
     """Sync model assignments from main config to sub-agent configs.
     
-    Reads the model for each agent from config.agents.list and writes it
+    Reads the model for each agent from the main config's agent entries and writes it
     to the corresponding sub-agent profile config. This ensures webchat UI
     changes are propagated to sub-agents on every startup.
 
@@ -577,12 +619,12 @@ def _sync_sub_agent_models(config, sub_agents, all_models_map, fallback_models, 
     """
     main_agent_models = {}
     main_agent_fallbacks = {}
-    for a in config.get("agents", {}).get("list", []):
+    for aid, a in agent_refs(config):
         agent_primary, agent_fallbacks = _split_model_assignment(a.get("model"))
         if agent_primary:
-            main_agent_models[a["id"]] = agent_primary
+            main_agent_models[aid] = agent_primary
             if agent_fallbacks is not None:
-                main_agent_fallbacks[a["id"]] = agent_fallbacks
+                main_agent_fallbacks[aid] = agent_fallbacks
 
     for profile, agent_id in sub_agents.items():
         cfg_path = os.path.join(HOME, f".openclaw-{profile}", "openclaw.json")
@@ -596,22 +638,21 @@ def _sync_sub_agent_models(config, sub_agents, all_models_map, fallback_models, 
             effective_fallbacks = main_agent_fallbacks.get(agent_id, fallback_models)
 
             # Fix agent name/emoji in sub-agent config (same protection as main config)
-            for a in sub_cfg.get("agents", {}).get("list", []):
-                if a.get("id") == agent_id:
-                    correct_name = AGENT_NAMES.get(agent_id)
-                    if correct_name and a.get("name") != correct_name:
-                        a["name"] = correct_name
-                    correct_emoji = AGENT_EMOJIS.get(agent_id)
-                    if correct_emoji:
-                        current_emoji = a.get("identity", {}).get("emoji", "")
-                        if current_emoji != correct_emoji:
-                            a.setdefault("identity", {})["emoji"] = correct_emoji
-                    a["model"] = effective_model
-                    break
+            a = agent_entry(sub_cfg, agent_id)
+            if a is not None:
+                correct_name = AGENT_NAMES.get(agent_id)
+                if correct_name and a.get("name") != correct_name:
+                    a["name"] = correct_name
+                correct_emoji = AGENT_EMOJIS.get(agent_id)
+                if correct_emoji:
+                    current_emoji = a.get("identity", {}).get("emoji", "")
+                    if current_emoji != correct_emoji:
+                        a.setdefault("identity", {})["emoji"] = correct_emoji
+                a["model"] = effective_model
 
             # Update sub-agent config
             sub_cfg.setdefault("agents", {}).setdefault("defaults", {}).setdefault("model", {})
-            sub_cfg["agents"]["defaults"]["models"] = all_models_map
+            _apply_model_table(sub_cfg, all_models_map)
             sub_cfg["agents"]["defaults"]["model"]["fallbacks"] = effective_fallbacks
             sub_cfg["agents"]["defaults"]["model"]["primary"] = effective_model
 
@@ -742,14 +783,7 @@ def sync():
     current_primary = (
         config.get("agents", {}).get("defaults", {}).get("model", {}).get("primary", "")
     )
-    main_agent_model = next(
-        (
-            agent.get("model", "")
-            for agent in config.get("agents", {}).get("list", [])
-            if agent.get("id") == "main"
-        ),
-        "",
-    )
+    main_agent_model = (agent_entry(config, "main") or {}).get("model", "")
     all_model_ids = list(all_models_map.keys())
 
     if current_primary in all_model_ids:
@@ -799,6 +833,7 @@ def sync():
         or old_provider_model_ids != new_provider_model_ids
         or old_models_map != all_models_map
         or old_fallbacks != fallback_models
+        or _model_policy_stale(config, all_models_map)
     )
 
     if not models_changed:
@@ -819,7 +854,7 @@ def sync():
     config.setdefault("agents", {}).setdefault("defaults", {}).setdefault("model", {})
     config["agents"]["defaults"]["model"]["primary"] = primary_model
     config["agents"]["defaults"]["model"]["fallbacks"] = fallback_models
-    config["agents"]["defaults"]["models"] = all_models_map
+    _apply_model_table(config, all_models_map)
 
     # Save main config (atomic write)
     tmp_path = MAIN_CONFIG + ".tmp"
@@ -845,12 +880,12 @@ def sync():
     # a string in `primary`, so normalize before writing.
     main_agent_models = {}
     main_agent_fallbacks = {}
-    for a in config.get("agents", {}).get("list", []):
+    for aid, a in agent_refs(config):
         agent_primary, agent_fallbacks = _split_model_assignment(a.get("model"))
         if agent_primary:
-            main_agent_models[a["id"]] = agent_primary
+            main_agent_models[aid] = agent_primary
             if agent_fallbacks is not None:
-                main_agent_fallbacks[a["id"]] = agent_fallbacks
+                main_agent_fallbacks[aid] = agent_fallbacks
 
     sub_results = []
     for profile, agent_id in sub_agents.items():
@@ -869,15 +904,14 @@ def sync():
 
             # Update sub-agent config
             sub_cfg.setdefault("agents", {}).setdefault("defaults", {}).setdefault("model", {})
-            sub_cfg["agents"]["defaults"]["models"] = all_models_map
+            _apply_model_table(sub_cfg, all_models_map)
             sub_cfg["agents"]["defaults"]["model"]["fallbacks"] = effective_fallbacks
             sub_cfg["agents"]["defaults"]["model"]["primary"] = effective_model
 
             # Always enforce correct model
-            for a in sub_cfg.get("agents", {}).get("list", []):
-                if a.get("id") == agent_id:
-                    a["model"] = effective_model
-                    break
+            a = agent_entry(sub_cfg, agent_id)
+            if a is not None:
+                a["model"] = effective_model
 
             with open(cfg_path, "w", encoding="utf-8") as f:
                 json.dump(sub_cfg, f, indent=4, ensure_ascii=False)

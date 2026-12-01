@@ -26,6 +26,8 @@ import sqlite3
 import sys
 import time
 
+from openclaw_compat import agent_entry
+
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
 # Resolve the OpenClaw home strictly from USERPROFILE. No hard-coded user path:
@@ -44,7 +46,7 @@ AGE_MS = 24 * 60 * 60 * 1000  # 1 day
 def _resolve_gateway_port():
     """Read the main gateway port dynamically from openclaw.json.
 
-    Priority: gateway.port > agents.list[main].port > OpenClaw default.
+    Priority: gateway.port > main agent entry port > OpenClaw default.
     Never hard-code the port; fall back to the documented default only when the
     config declares none.
     """
@@ -60,12 +62,10 @@ def _resolve_gateway_port():
     if isinstance(port, int) and port > 0:
         return port
 
-    for agent in (cfg.get("agents", {}) or {}).get("list", []) or []:
-        if agent.get("id") == "main":
-            ap = agent.get("port")
-            if isinstance(ap, int) and ap > 0:
-                return ap
-            break
+    main = agent_entry(cfg, "main") or {}
+    ap = main.get("port")
+    if isinstance(ap, int) and ap > 0:
+        return ap
     return DEFAULT_GATEWAY_PORT
 
 

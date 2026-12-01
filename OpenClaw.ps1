@@ -384,13 +384,30 @@ function Stop-SubAgentProcessTree($process) {
     return $false
 }
 
+function Get-AgentList($cfg) {
+    # Agents from openclaw.json in config order, each with an .id property.
+    # OpenClaw 11.x keeps them in agents.entries (object keyed by agent id; the
+    # entries carry no id field); OpenClaw 7.x keeps them in agents.list.
+    $entries = $cfg.agents.entries
+    if ($entries) {
+        foreach ($p in $entries.PSObject.Properties) {
+            if ($null -eq $p.Value -or -not $p.Name) { continue }
+            $item = $p.Value.PSObject.Copy()
+            $item | Add-Member -NotePropertyName id -NotePropertyValue $p.Name -Force
+            $item
+        }
+        return
+    }
+    @($cfg.agents.list) | Where-Object { $_ -and $_.id }
+}
+
 function Get-KiroProbeConfig {
     try {
         $cfg = Get-Content $OPENCLAW_CONFIG -Raw -Encoding UTF8 | ConvertFrom-Json
         $availableModels = @(
             $cfg.agents.defaults.models.PSObject.Properties | ForEach-Object { $_.Name }
         )
-        $mainAgent = @($cfg.agents.list | Where-Object { $_.id -eq "main" }) | Select-Object -First 1
+        $mainAgent = @(Get-AgentList $cfg | Where-Object { $_.id -eq "main" }) | Select-Object -First 1
         $candidates = @($mainAgent.model, $cfg.agents.defaults.model.primary)
         $modelRef = $null
         foreach ($candidate in $candidates) {
@@ -479,7 +496,7 @@ function Invoke-ModelSelfCheck {
         $refs = New-Object System.Collections.Generic.List[object]
         $defaultPrimary = $cfg.agents.defaults.model.primary
         if ($defaultPrimary) { $refs.Add(@{ who = "defaults"; ref = [string]$defaultPrimary }) }
-        foreach ($a in $cfg.agents.list) {
+        foreach ($a in @(Get-AgentList $cfg)) {
             $m = $a.model
             $primary = if ($m -is [string]) { $m } elseif ($m) { $m.primary } else { $null }
             if ($primary) { $refs.Add(@{ who = $a.id; ref = [string]$primary }) }
@@ -668,7 +685,7 @@ $script:agentPorts = @{}
 
 try {
     $config = Get-Content $OPENCLAW_CONFIG -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($agent in $config.agents.list) {
+    foreach ($agent in @(Get-AgentList $config)) {
         if ($agent.id -ne "main") {
             # Read profile from agent-profiles.json
             $profilesFile = "C:\Users\zhuyulin\.openclaw\agent-profiles.json"

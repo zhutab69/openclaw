@@ -16,11 +16,24 @@ function _getProfile(agentId) {
 
 const OPENCLAW_CONFIG = path.join(HOME, '.openclaw', 'openclaw.json');
 
+// Agents in config order, each with an id. OpenClaw 11.x keeps them in
+// agents.entries (object keyed by agent id, entries carry no id field);
+// OpenClaw 7.x keeps them in agents.list.
+function _agentList(config) {
+  const agents = (config && config.agents) || {};
+  if (agents.entries && typeof agents.entries === 'object' && !Array.isArray(agents.entries)) {
+    return Object.entries(agents.entries)
+      .filter(([id, a]) => id && a && typeof a === 'object')
+      .map(([id, a]) => ({ ...a, id }));
+  }
+  return Array.isArray(agents.list) ? agents.list.filter(a => a && a.id) : [];
+}
+
 // 读取 Agent 配置
 function getAgentConfig() {
   try {
     const config = JSON.parse(fs.readFileSync(OPENCLAW_CONFIG, 'utf-8'));
-    const agents = config.agents?.list || [];
+    const agents = _agentList(config);
     
     // agentMap: ? openclaw.json + IDENTITY.md ?????????
     const defaultColors = ['#ef4444', '#f59e0b', '#3b82f6', '#06b6d4', '#ec4899', '#8b5cf6', '#10b981'];
@@ -113,7 +126,7 @@ function _resolveLaunch() {
 function _resolveAgent(agentId) {
   let config;
   try { config = JSON.parse(fs.readFileSync(OPENCLAW_CONFIG, 'utf-8')); } catch { return { ok: false }; }
-  const list = (config.agents && config.agents.list) || [];
+  const list = _agentList(config);
   const found = list.find(a => a && a.id === agentId);
   if (!found) return { ok: false };
   if (agentId === 'main') return { ok: true, isMain: true, profile: 'main', port: (config.gateway && config.gateway.port) || 18789 };
@@ -221,12 +234,34 @@ function _readCronJobs() {
   if (!fs.existsSync(CRON_DB)) return { error: 'cron db not found: ' + CRON_DB, jobs: [] };
   const db = new DatabaseSync(CRON_DB, { readOnly: true });
   try {
-    const rows = db.prepare(
-      `SELECT job_id, name, enabled, schedule_kind, schedule_expr, schedule_tz, every_ms,
-              next_run_at_ms, last_run_at_ms, last_run_status, last_error, last_duration_ms,
-              consecutive_errors, last_delivery_status, running_at_ms, payload_model
-       FROM cron_jobs ORDER BY enabled DESC, next_run_at_ms ASC`
-    ).all();
+    const cols = new Set(db.prepare('PRAGMA table_info(cron_jobs)').all().map(c => c.name));
+    let rows;
+    if (cols.has('schedule_kind')) {
+      rows = db.prepare(
+        `SELECT job_id, name, enabled, schedule_kind, schedule_expr, schedule_tz, every_ms,
+                next_run_at_ms, last_run_at_ms, last_run_status, last_error, last_duration_ms,
+                consecutive_errors, last_delivery_status, running_at_ms, payload_model
+         FROM cron_jobs ORDER BY enabled DESC, next_run_at_ms ASC`
+      ).all();
+    } else {
+      // OpenClaw 11.x dropped the flat columns: schedule and model live in
+      // job_json, run state in state_json. Map them to the same row shape.
+      const parse = (s) => { try { return s ? JSON.parse(s) : {}; } catch { return {}; } };
+      const nextKey = (r) => (r.next_run_at_ms == null ? -1 : r.next_run_at_ms); // SQLite sorts NULL first
+      rows = db.prepare('SELECT job_id, name, enabled, job_json, state_json FROM cron_jobs').all().map(r => {
+        const j = parse(r.job_json), s = parse(r.state_json), sch = j.schedule || {};
+        return {
+          job_id: r.job_id, name: r.name, enabled: r.enabled,
+          schedule_kind: sch.kind || null, schedule_expr: sch.expr || null, schedule_tz: sch.tz || null,
+          every_ms: sch.everyMs || null,
+          next_run_at_ms: s.nextRunAtMs || null, last_run_at_ms: s.lastRunAtMs || null,
+          last_run_status: s.lastRunStatus || s.lastStatus || null, last_error: s.lastError || null,
+          last_duration_ms: s.lastDurationMs || null, consecutive_errors: s.consecutiveErrors || 0,
+          last_delivery_status: s.lastDeliveryStatus || null, running_at_ms: s.runningAtMs || null,
+          payload_model: (j.payload && j.payload.model) || null,
+        };
+      }).sort((a, b) => ((b.enabled ? 1 : 0) - (a.enabled ? 1 : 0)) || (nextKey(a) - nextKey(b)));
+    }
     const now = Date.now();
     const jobs = rows.map(r => {
       let scheduleText = r.schedule_kind || '';
@@ -295,6 +330,8 @@ function _loadManifest() {
   return (mf && Array.isArray(mf.tasks)) ? mf.tasks : [];
 }
 
+// 停滞判据：进程活着但进度长时间不动（默认 20 分钟），或带被安全机制熔断（halted/canaryAlive=0）
+const STALL_MS = 20 * 60 * 1000;
 // type=multiband：多带 progress 文件聚合（如 4 带 reap）
 function _buildMultiband(def, procs) {
   const sums = {}; const bands = []; let lastUpdate = 0;
@@ -305,7 +342,8 @@ function _buildMultiband(def, procs) {
     for (const [outK, inK] of Object.entries(def.sumFields || {})) sums[outK] = (sums[outK] || 0) + (j[inK] || 0);
     const ts = j.updatedAt ? Date.parse(j.updatedAt) : 0;
     if (ts > lastUpdate) lastUpdate = ts;
-    bands.push({ band: 'w' + w, processed: j.processed || 0, deleted: j.deleted || 0, completed: !!j.completed, updatedAt: j.updatedAt || null });
+    bands.push({ band: 'w' + w, processed: j.processed || 0, deleted: j.deleted || 0, completed: !!j.completed,
+      halted: j.halted || null, canaryAlive: (j.canaryAlive != null ? j.canaryAlive : null), updatedAt: j.updatedAt || null });
   }
   if (!bands.length) return null;
   const workers = procs.filter(p => new RegExp(def.procMatch).test(p.cmd)).length;
@@ -315,8 +353,14 @@ function _buildMultiband(def, procs) {
   const metrics = {};
   for (const [label, key] of Object.entries(def.metricsMap || {})) metrics[label] = (key === '__deadRate') ? deadRate : (sums[key] || 0);
   const allDone = bands.length === (def.bandCount || 4) && bands.every(b => b.completed);
+  // 熔断/停滞检测：全部带 halted 或 canaryAlive=0 → 熔断；进程活着但进度超 STALL_MS 未更新 → 停滞
+  const haltedBands = bands.filter(b => b.halted || b.canaryAlive === 0).length;
+  const allHalted = bands.length > 0 && haltedBands === bands.length;
+  const staleByTime = workers > 0 && lastUpdate > 0 && (Date.now() - lastUpdate) > STALL_MS;
+  const stalled = !allDone && workers > 0 && (allHalted || staleByTime);
+  const haltReason = allHalted ? (bands.find(b => b.halted)?.halted || 'canary_trip') : (staleByTime ? 'no_progress' : null);
   return { id: def.id, name: def.name, guardCron: def.guardCron, workers, expectedWorkers: def.expectedWorkers || 1,
-    alive: workers > 0, allDone, progressPct: pct, metrics, bands, lastUpdateMs: lastUpdate || null };
+    alive: workers > 0, allDone, stalled, haltReason, progressPct: pct, metrics, bands, lastUpdateMs: lastUpdate || null };
 }
 
 // type=progress：单 progress 文件（如打标/分级）
@@ -336,8 +380,9 @@ function _buildProgress(def, procs) {
     for (const label of Object.keys(def.metricsMap || {})) metrics[label] = 0;
   }
   const done = j && ((def.universe && (j[def.pctField] || 0) >= def.universe * 0.999) || j.event === 'done' || j.done === true);
+  const stalled = !done && workers > 0 && lastUpdateMs && (Date.now() - lastUpdateMs) > STALL_MS;
   return { id: def.id, name: def.name, guardCron: def.guardCron, workers, expectedWorkers: def.expectedWorkers || 1,
-    alive: workers > 0, allDone: !!done, progressPct: pct, metrics, bands: [], lastUpdateMs };
+    alive: workers > 0, allDone: !!done, stalled, haltReason: stalled ? 'no_progress' : null, progressPct: pct, metrics, bands: [], lastUpdateMs };
 }
 
 // type=log：日志事件型（如 queue-runner）
@@ -355,8 +400,88 @@ function _buildLog(def, procs) {
       }
     }
   } catch {}
+  const stalled = !done && workers > 0 && lastMs && (Date.now() - lastMs) > STALL_MS;
   return { id: def.id, name: def.name, guardCron: def.guardCron, workers, expectedWorkers: def.expectedWorkers || 1,
-    alive: workers > 0, allDone: done, progressPct: done ? 100 : null, metrics: { '最后事件': lastPhase || '-' }, bands: [], lastUpdateMs: lastMs };
+    alive: workers > 0, allDone: done, stalled, haltReason: stalled ? 'no_progress' : null, progressPct: done ? 100 : null, metrics: { '最后事件': lastPhase || '-' }, bands: [], lastUpdateMs: lastMs };
+}
+
+// ===== SourceGuardian 计划任务（8 环守护哨兵，schtasks）=====
+// 背景：2026-09-18 信源四环守护从 agentTurn cron 迁到 Windows schtasks（省 token）。
+// 旧的 cron 守护（f12dfe23/9305c313/257f6782）已不存在，真正守护是这 8 个计划任务。
+function _readGuardians() {
+  return new Promise((resolve) => {
+    const ps = "Get-ScheduledTask -TaskName 'SourceGuardian-*' | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; [pscustomobject]@{ Name=$_.TaskName; State=$_.State.ToString(); LastResult=$i.LastTaskResult; LastRunTime=$i.LastRunTime; NextRunTime=$i.NextRunTime } } | ConvertTo-Json -Compress";
+    _exec('powershell -NoProfile -Command "' + ps.replace(/"/g, '\\"') + '"',
+      { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 8000 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve({ updatedAt: new Date().toISOString(), error: err ? err.message : 'no output', guardians: [] });
+        try {
+          let arr = JSON.parse(stdout.toString());
+          if (!Array.isArray(arr)) arr = [arr];
+          const guardians = arr.map(g => {
+            const enabled = g.State !== 'Disabled';
+            const parseT = (v) => {
+              if (!v) return null;
+              const m = String(v).match(/\/Date\((\d+)\)\//);
+              if (m) return parseInt(m[1], 10);
+              const t = Date.parse(v); return isNaN(t) ? null : t;
+            };
+            const lastMs = parseT(g.LastRunTime);
+            const nextMs = parseT(g.NextRunTime);
+            let health;
+            if (!enabled) health = 'disabled';
+            else if (g.LastResult === 0) health = 'ok';
+            else if (g.LastResult === 267011 || g.LastResult === 267009) health = 'idle';
+            else health = 'error';
+            return { name: g.Name, enabled, state: g.State, lastResult: g.LastResult,
+              lastRunAtMs: (lastMs && lastMs > 946684800000) ? lastMs : null, nextRunAtMs: nextMs, health };
+          });
+          const summary = {
+            total: guardians.length,
+            enabled: guardians.filter(x => x.enabled).length,
+            ok: guardians.filter(x => x.health === 'ok').length,
+            error: guardians.filter(x => x.health === 'error').length,
+            disabled: guardians.filter(x => x.health === 'disabled').length,
+          };
+          resolve({ updatedAt: new Date().toISOString(), summary, guardians });
+        } catch (e) { resolve({ updatedAt: new Date().toISOString(), error: e.message, guardians: [] }); }
+      });
+  });
+}
+
+// type=offsetbands：字母分带 + 行区间偏移进度（如 cygenta A/B/C 带，progress 写绝对 offset 而非 processed）。
+// 与 multiband 区别：带名是字母不是数字；进度靠 (offset-start)/(end-start) 算，无 completed 字段（靠达到 end 判完）。
+function _buildOffsetBands(def, procs) {
+  const labels = def.bandLabels || [];
+  const ranges = def.bandRanges || [];
+  const sums = {}; const bands = []; let lastUpdate = 0;
+  let sumDone = 0, sumSpan = 0;
+  for (let i = 0; i < labels.length; i++) {
+    const fp = path.join(def.bandDir, (def.bandFilePattern || 'progress-{b}.json').replace('{b}', labels[i]));
+    const j = _safeReadJson(fp);
+    const r = ranges[i] || { start: 0, end: 0 };
+    const span = Math.max(1, (r.end || 0) - (r.start || 0));
+    if (!j) { bands.push({ band: labels[i], processed: 0, deleted: 0, completed: false, halted: null, canaryAlive: null, updatedAt: null }); sumSpan += span; continue; }
+    const off = j[def.offsetField || 'offset'] || 0;
+    const doneN = Math.max(0, Math.min(span, off - (r.start || 0)));
+    sumDone += doneN; sumSpan += span;
+    for (const [outK, inK] of Object.entries(def.sumFields || {})) sums[outK] = (sums[outK] || 0) + (j[inK] || 0);
+    const ts = j.updatedAt ? Date.parse(j.updatedAt) : 0;
+    if (ts > lastUpdate) lastUpdate = ts;
+    const bandDone = off >= (r.end || 0);
+    bands.push({ band: labels[i], processed: doneN, deleted: j.dead || 0, completed: bandDone,
+      halted: (j.state && j.state !== 'running') ? j.state : null, canaryAlive: null, updatedAt: j.updatedAt || null });
+  }
+  if (!bands.length) return null;
+  const workers = procs.filter(p => new RegExp(def.procMatch).test(p.cmd)).length;
+  const pct = sumSpan > 0 ? +((sumDone / sumSpan) * 100).toFixed(2) : null;
+  const metrics = {};
+  for (const [label, key] of Object.entries(def.metricsMap || {})) metrics[label] = (sums[key] || 0);
+  const allDone = bands.every((b) => b.completed);
+  const staleByTime = workers > 0 && lastUpdate > 0 && (Date.now() - lastUpdate) > STALL_MS;
+  const stalled = !allDone && workers > 0 && staleByTime;
+  return { id: def.id, name: def.name, guardCron: def.guardCron, workers, expectedWorkers: def.expectedWorkers || 1,
+    alive: workers > 0, allDone, stalled, haltReason: stalled ? 'no_progress' : null, progressPct: pct, metrics, bands, lastUpdateMs: lastUpdate || null };
 }
 
 async function _readBgTasks() {
@@ -367,6 +492,7 @@ async function _readBgTasks() {
     try {
       let t = null;
       if (def.type === 'multiband') t = _buildMultiband(def, procs);
+      else if (def.type === 'offsetbands') t = _buildOffsetBands(def, procs);
       else if (def.type === 'progress') t = _buildProgress(def, procs);
       else if (def.type === 'log') t = _buildLog(def, procs);
       if (t) tasks.push(t);
@@ -395,7 +521,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const mainCfg = JSON.parse(fs.readFileSync(path.join(HOME, '.openclaw', 'openclaw.json'), 'utf-8'));
       portMap['main'] = (mainCfg.gateway && mainCfg.gateway.port) || 18789;
-      const agentList = mainCfg.agents?.list || [];
+      const agentList = _agentList(mainCfg);
       for (const agent of agentList) {
         if (agent.id === 'main') continue;
         const profile = _getProfile(agent.id);
@@ -469,6 +595,22 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     try { res.end(JSON.stringify(await _readBgTasks())); }
     catch (e) { res.end(JSON.stringify({ error: e.message, tasks: [] })); }
+    return;
+  }
+
+  // 路由：SourceGuardian 计划任务（只读，读 8 个 schtasks 守护哨兵状态）
+  if (req.url === '/api/guardians') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    try { res.end(JSON.stringify(await _readGuardians())); }
+    catch (e) { res.end(JSON.stringify({ error: e.message, guardians: [] })); }
+    return;
+  }
+
+  // 路由：SourceGuardian 计划任务（只读，读 8 个 schtasks 守护哨兵状态）
+  if (req.url === '/api/guardians') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    try { res.end(JSON.stringify(await _readGuardians())); }
+    catch (e) { res.end(JSON.stringify({ error: e.message, guardians: [] })); }
     return;
   }
 
@@ -606,6 +748,21 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(404);
       res.end('Canvas file not found');
     }
+    return;
+  }
+
+  // 路由：vendor 本地静态资源（ECharts 等，供前端图表化）
+  const _urlPathEarly = req.url.split('?')[0];
+  if (_urlPathEarly.startsWith('/vendor/')) {
+    const vendorRoot = path.join(__dirname, 'vendor');
+    const vf = path.resolve(path.join(vendorRoot, _urlPathEarly.slice('/vendor/'.length)));
+    if (!vf.startsWith(path.resolve(vendorRoot))) { res.writeHead(403); res.end('Forbidden'); return; }
+    if (fs.existsSync(vf)) {
+      const ext = path.extname(vf).toLowerCase();
+      const mm = { '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.map': 'application/json' };
+      res.writeHead(200, { 'Content-Type': (mm[ext] || 'application/octet-stream') + '; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      res.end(fs.readFileSync(vf));
+    } else { res.writeHead(404); res.end('vendor file not found'); }
     return;
   }
 
