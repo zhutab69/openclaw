@@ -2,6 +2,7 @@
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { getOpenClawInstances } from '@/lib/openclaw-paths';
+import { getAgentList } from '@/lib/openclaw-compat';
 
 export interface AgentStatus {
   id: string;
@@ -16,7 +17,7 @@ export interface AgentStatus {
 
 /**
  * 读取所有 OpenClaw 实例的 agent 列表（多实例）。
- * 数据源唯一为各实例 openclaw.json 的 agents.list（不硬编码）。
+ * 数据源唯一为各实例 openclaw.json 的 agents.entries（11.x）或 agents.list（7.x），不硬编码。
  * 同名 agent 跨实例去重，名称/图标遵循 project-rules 2.3 优先级。
  */
 export function getAgents(): AgentStatus[] {
@@ -33,7 +34,7 @@ export function getAgents(): AgentStatus[] {
       continue;
     }
 
-    const list = Array.isArray(config?.agents?.list) ? config.agents.list : [];
+    const list = getAgentList(config);
     for (const agent of list) {
       if (!agent || typeof agent.id !== 'string' || !agent.id) continue;
       if (byId.has(agent.id)) continue; // 已从更靠前的实例收录

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents } from "@/lib/openclaw-paths";
+import { getAgentList } from "@/lib/openclaw-compat";
 import { parseApiJsonSafely, shouldFallbackToCli, testSessionViaCli } from "@/lib/session-test-fallback";
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 
@@ -17,7 +18,7 @@ export async function POST() {
     const gatewayPort = config.gateway?.port || 18789;
     const gatewayToken = config.gateway?.auth?.token || "";
 
-    let agentList = config.agents?.list || [];
+    let agentList = getAgentList(config);
     if (agentList.length === 0) {
       try {
         const allAgents = getAllAgents();

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath, getOpenClawInstances } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentRoot, getOpenClawInstances } from "@/lib/openclaw-paths";
+import { hasSessionStore, listTranscriptSources, readSessionIndex } from "@/lib/openclaw-compat";
 const ALERTS_CONFIG_PATH = path.join(OPENCLAW_HOME, "alerts.json");
 
 interface AlertRule {
@@ -101,11 +102,9 @@ function getFeishuAccountForAgent(agentId: string, feishuConfig: any, bindings: 
 // 获取 agent 最近的发过消息的飞书用户
 function getFeishuDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -340,17 +339,14 @@ async function checkBotResponseAlerts(config: AlertConfig) {
       ids = ids.filter(id => targetAgents.includes(id));
     }
     for (const agentId of ids) {
-      const sessionsDir = path.join(instance.agentsDir, agentId, "sessions");
-      let files: string[] = [];
-      try {
-        files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl"));
-      } catch { continue; }
+      const agentRoot = path.join(instance.agentsDir, agentId);
+      if (!hasSessionStore(agentRoot)) continue;
+      const files = listTranscriptSources(agentRoot);
 
       let lastActivity = lastActivityByAgent.get(agentId) || 0;
       for (const file of files) {
-        const filePath = path.join(sessionsDir, file);
         try {
-          const content = fs.readFileSync(filePath, "utf-8");
+          const content = file.read();
           const lines = content.trim().split("\n");
           for (const line of lines) {
             try {

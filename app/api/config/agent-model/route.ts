@@ -4,6 +4,7 @@ import path from "path";
 import { clearConfigCache } from "@/lib/config-cache";
 import { callOpenclawGateway, resolveConfigSnapshotHash } from "@/lib/openclaw-cli";
 import { OPENCLAW_AGENTS_DIR } from "@/lib/openclaw-paths";
+import { getAgentEntry, getAgentList, sessionStorage, usesAgentEntries } from "@/lib/openclaw-compat";
 
 const GATEWAY_CALL_TIMEOUT_MS = 15000;
 const GATEWAY_RECOVERY_TIMEOUT_MS = 45000;
@@ -63,9 +64,7 @@ function statusForError(message: string): number {
 }
 
 function findAgentConfigEntry(config: any, agentId: string): Record<string, any> | null {
-  const agentList = Array.isArray(config?.agents?.list) ? config.agents.list : null;
-  if (!agentList) return null;
-  const entry = agentList.find((agent: any) => agent && agent.id === agentId);
+  const entry = getAgentEntry(config, agentId);
   return isPlainObject(entry) ? entry : null;
 }
 
@@ -101,7 +100,7 @@ function collectKnownModels(config: any): Set<string> {
     addModelRef(models, modelKey);
   }
 
-  const agentList = Array.isArray(config?.agents?.list) ? config.agents.list : [];
+  const agentList = getAgentList(config);
   for (const agent of agentList) {
     if (!agent) continue;
     addModelRef(models, agent.model);
@@ -145,13 +144,19 @@ async function waitForPatchedModel(agentId: string, model: string): Promise<void
   throw new Error(lastError || "Timed out waiting for Gateway to apply the new model");
 }
 
-function clearAgentSessionModelState(agentId: string): void {
+/**
+ * Clear per-session model overrides after a model switch.
+ * Only for the 7.x file layout. On 11.x sessions live in the gateway-owned
+ * SQLite database, which must not be written from outside; returns false then.
+ */
+function clearAgentSessionModelState(agentId: string): boolean {
+  if (sessionStorage(path.join(OPENCLAW_AGENTS_DIR, agentId)) === "sqlite") return false;
   const sessionsPath = path.join(OPENCLAW_AGENTS_DIR, agentId, "sessions", "sessions.json");
-  if (!fs.existsSync(sessionsPath)) return;
+  if (!fs.existsSync(sessionsPath)) return true;
 
   const raw = fs.readFileSync(sessionsPath, "utf8");
   const sessions = JSON.parse(raw);
-  if (!isPlainObject(sessions)) return;
+  if (!isPlainObject(sessions)) return true;
 
   let changed = false;
   for (const value of Object.values(sessions)) {
@@ -164,11 +169,12 @@ function clearAgentSessionModelState(agentId: string): void {
     }
   }
 
-  if (!changed) return;
+  if (!changed) return true;
 
   const tmpPath = `${sessionsPath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(sessions, null, 2), "utf8");
   fs.renameSync(tmpPath, sessionsPath);
+  return true;
 }
 
 export async function PATCH(request: Request) {
@@ -194,7 +200,7 @@ export async function PATCH(request: Request) {
     const config = snapshot.config;
     const agentEntry = findAgentConfigEntry(config, agentId);
     if (!agentEntry) {
-      return NextResponse.json({ ok: false, error: `Agent not found in agents.list: ${agentId}` }, { status: 404 });
+      return NextResponse.json({ ok: false, error: `Agent not found in config: ${agentId}` }, { status: 404 });
     }
 
     const knownModels = collectKnownModels(config);
@@ -202,16 +208,19 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ ok: false, error: `Unknown model: ${model}` }, { status: 400 });
     }
 
-    const patch = {
-      agents: {
-        list: [
-          {
-            id: agentId,
-            model,
+    // OpenClaw 11.x: agents.entries keyed by id; 7.x: agents.list array merged by id
+    const patch = usesAgentEntries(config)
+      ? { agents: { entries: { [agentId]: { model } } } }
+      : {
+          agents: {
+            list: [
+              {
+                id: agentId,
+                model,
+              },
+            ],
           },
-        ],
-      },
-    };
+        };
 
     await callOpenclawGateway(
       "config.patch",
@@ -225,7 +234,7 @@ export async function PATCH(request: Request) {
 
     clearConfigCache();
     await waitForPatchedModel(agentId, model);
-    clearAgentSessionModelState(agentId);
+    const resetSessions = clearAgentSessionModelState(agentId);
     clearConfigCache();
 
     return NextResponse.json({
@@ -233,7 +242,7 @@ export async function PATCH(request: Request) {
       agentId,
       model,
       applied: true,
-      resetSessions: true,
+      resetSessions,
     });
   } catch (err) {
     const error = normalizeErrorMessage(err);

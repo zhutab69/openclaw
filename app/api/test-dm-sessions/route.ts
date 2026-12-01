@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath, getAllAgents } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentRoot, getAllAgents } from "@/lib/openclaw-paths";
+import { getAgentList, readSessionIndex } from "@/lib/openclaw-compat";
 import { parseApiJsonSafely, shouldFallbackToCli, testSessionViaCli } from "@/lib/session-test-fallback";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
@@ -17,11 +18,9 @@ interface DmSessionResult {
 
 function getDmUser(agentId: string, platform: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     const pattern = platform === "feishu"
@@ -98,7 +97,7 @@ export async function POST() {
     const channels = config.channels || {};
     const bindings = config.bindings || [];
 
-    let agentList = config.agents?.list || [];
+    let agentList = getAgentList(config);
     if (agentList.length === 0) {
       try {
         const allAgents = getAllAgents();

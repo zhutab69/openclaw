@@ -1,29 +1,30 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { getAgentSessionsPath } from "@/lib/openclaw-paths";
+import { getAgentRoot } from "@/lib/openclaw-paths";
+import { readSessionIndex, sessionStorage } from "@/lib/openclaw-compat";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ agentId: string }> }) {
   try {
     const { agentId } = await params;
-    const sessionsPath = getAgentSessionsPath(agentId);
+    const agentRoot = getAgentRoot(agentId);
     
-    if (!sessionsPath) {
+    if (!agentRoot) {
       return NextResponse.json(
         { error: `Agent ${agentId} not found in any OpenClaw instance` }, 
         { status: 404 }
       );
     }
     
-    if (!fs.existsSync(sessionsPath)) {
+    // 7.x: sessions/sessions.json；11.x: agent SQLite 的 session_nodes
+    if (sessionStorage(agentRoot) === "files" && !fs.existsSync(path.join(agentRoot, "sessions", "sessions.json"))) {
       return NextResponse.json(
         { error: `Sessions file not found for agent ${agentId}` }, 
         { status: 404 }
       );
     }
     
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const sessions = readSessionIndex(agentRoot);
 
     const list = Object.entries(sessions).map(([key, val]: [string, any]) => {
       // 解析 session 类型

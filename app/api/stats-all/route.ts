@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getOpenClawInstances } from "@/lib/openclaw-paths";
+import { listTranscriptSources } from "@/lib/openclaw-compat";
 import {
   ByDay,
   mergeDay,
@@ -17,16 +18,15 @@ const CACHE_TTL_MS = 30_000;
 
 /** 解析当前存在的 session 文件 → ByDay（不含历史，历史由 lockedByDay 提供）。 */
 async function parsePresentSessions(agentId: string, agentsDir: string): Promise<ByDay> {
-  const sessionsDir = path.join(agentsDir, agentId, "sessions");
+  const agentRoot = path.join(agentsDir, agentId);
   const byDay: ByDay = {};
 
-  let fileNames: string[];
-  try {
-    fileNames = (await fs.promises.readdir(sessionsDir)).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted.") && !f.includes(".trajectory."));
-  } catch { return byDay; }
+  // 7.x: sessions/*.jsonl；11.x: agent SQLite（以 jsonl 文本返回）
+  const sources = listTranscriptSources(agentRoot)
+    .filter(s => !s.name.includes(".deleted.") && !s.name.includes(".trajectory."));
 
-  const fileContents = await Promise.all(fileNames.map(async (file) => {
-    try { return await fs.promises.readFile(path.join(sessionsDir, file), "utf-8"); } catch { return null; }
+  const fileContents = await Promise.all(sources.map(async (source) => {
+    try { return await source.readAsync(); } catch { return null; }
   }));
 
   for (const content of fileContents) {

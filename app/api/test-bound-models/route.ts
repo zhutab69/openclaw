@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { DEFAULT_MODEL_PROBE_TIMEOUT_MS, parseModelRef, probeModel } from "@/lib/model-probe";
 import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents } from "@/lib/openclaw-paths";
+import { getAgentList } from "@/lib/openclaw-compat";
 
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 const PROBE_TIMEOUT_MS = DEFAULT_MODEL_PROBE_TIMEOUT_MS;
@@ -13,7 +14,7 @@ type AgentConfig = {
 };
 
 function loadAgentList(config: any): AgentConfig[] {
-  let agentList: AgentConfig[] = config?.agents?.list || [];
+  let agentList: AgentConfig[] = getAgentList(config);
   if (agentList.length > 0) return agentList;
 
   try {

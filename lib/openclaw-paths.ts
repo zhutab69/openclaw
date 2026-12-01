@@ -1,6 +1,7 @@
 import os from "os";
 import path from "path";
 import fs from "fs";
+import { latestTranscriptMtime } from "@/lib/openclaw-compat";
 
 const home = os.homedir();
 
@@ -98,21 +99,9 @@ export function findAgentInstance(agentId: string): OpenClawInstance | null {
     const agentPath = path.join(instance.agentsDir, agentId);
     if (!fs.existsSync(agentPath)) continue;
     
-    // Find the most recent session file mtime in this instance
-    const sessionsDir = path.join(agentPath, 'sessions');
-    let latestMtime = 0;
-    try {
-      if (fs.existsSync(sessionsDir)) {
-        const files = fs.readdirSync(sessionsDir);
-        for (const f of files) {
-          if (!f.endsWith('.jsonl') || f.includes('.deleted.')) continue;
-          try {
-            const stat = fs.statSync(path.join(sessionsDir, f));
-            if (stat.mtimeMs > latestMtime) latestMtime = stat.mtimeMs;
-          } catch {}
-        }
-      }
-    } catch {}
+    // Most recent transcript activity in this instance (session files on
+    // OpenClaw 7.x, the agent SQLite database on 11.x)
+    const latestMtime = latestTranscriptMtime(agentPath);
     
     candidates.push({ instance, mtime: latestMtime });
   }
@@ -131,7 +120,18 @@ export const OPENCLAW_AGENTS_DIR = path.join(OPENCLAW_HOME, "agents");
 export const OPENCLAW_PIXEL_OFFICE_DIR = path.join(OPENCLAW_HOME, "pixel-office");
 
 /**
- * Get agent's sessions.json path
+ * Get the agent root (`<instance>/agents/<agentId>`) of the instance that holds
+ * the agent's most recent session data. Pass it to the openclaw-compat readers.
+ */
+export function getAgentRoot(agentId: string): string | null {
+  const instance = findAgentInstance(agentId);
+  if (!instance) return null;
+  return path.join(instance.agentsDir, agentId);
+}
+
+/**
+ * Get agent's sessions.json path (OpenClaw 7.x layout only; 11.x keeps the
+ * session index in SQLite — use readSessionIndex(getAgentRoot(id)) instead)
  * Automatically finds the instance containing the agent
  */
 export function getAgentSessionsPath(agentId: string): string | null {

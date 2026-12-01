@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { getOpenclawPackageCandidates, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getAgentList, listTranscriptSources } from "@/lib/openclaw-compat";
 
 export interface SkillInfo {
   id: string;
@@ -76,7 +77,7 @@ function getConfiguredAgentWorkspaces(): Array<{ id: string; workspace?: string;
 
   try {
     const config = JSON.parse(fs.readFileSync(OPENCLAW_CONFIG_PATH, "utf-8"));
-    const agentList = Array.isArray(config.agents?.list) ? config.agents.list : [];
+    const agentList = getAgentList(config);
     return agentList
       .filter((agent: unknown): agent is { id: string; workspace?: string; agentDir?: string } => {
         return Boolean(agent && typeof agent === "object" && typeof (agent as { id?: string }).id === "string");
@@ -136,16 +137,14 @@ function getAgentSkillsFromSessions(): Record<string, Set<string>> {
   if (!fs.existsSync(agentsDir)) return result;
 
   for (const agentId of fs.readdirSync(agentsDir)) {
-    const sessionsDir = path.join(agentsDir, agentId, "sessions");
-    if (!fs.existsSync(sessionsDir)) continue;
-
-    const jsonlFiles = fs.readdirSync(sessionsDir)
-      .filter((file) => file.endsWith(".jsonl"))
-      .sort();
+    const agentRoot = path.join(agentsDir, agentId);
+    const sources = listTranscriptSources(agentRoot)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    if (sources.length === 0) continue;
     const skillNames = new Set<string>();
 
-    for (const file of jsonlFiles.slice(-3)) {
-      const content = fs.readFileSync(path.join(sessionsDir, file), "utf-8");
+    for (const source of sources.slice(-3)) {
+      const content = source.read();
       const idx = content.indexOf("skillsSnapshot");
       if (idx < 0) continue;
       const chunk = content.slice(idx, idx + 5000);
@@ -201,7 +200,7 @@ export function listOpenclawSkills(): { skills: SkillInfo[]; agents: Record<stri
     skill.usedBy = Array.from(new Set(skill.usedBy)).sort();
   }
 
-  const agentListForInfo = (config || {}).agents?.list || [];
+  const agentListForInfo = getAgentList(config || {});
   const agents: Record<string, SkillAgentInfo> = {};
   for (const agent of agentListForInfo) {
     agents[agent.id] = {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getOpenClawInstances, OPENCLAW_HOME } from "@/lib/openclaw-paths";
+import { getAgentList, listTranscriptSources, readSessionIndex } from "@/lib/openclaw-compat";
 import net from "net";
 
 // Agent state thresholds
@@ -40,7 +41,7 @@ function readAgentPorts(): Record<string, number> {
     const configPath = path.join(OPENCLAW_HOME, "openclaw.json");
     const raw = fs.readFileSync(configPath, "utf-8");
     const config = JSON.parse(raw);
-    const agentList = config.agents?.list || [];
+    const agentList = getAgentList(config);
     const home = require("os").homedir();
     
     for (const agent of agentList) {
@@ -93,7 +94,7 @@ async function checkPort(port: number): Promise<boolean> {
 }
 
 function getAgentState(agentId: string, instanceName: string, agentsDir: string, agentPorts: Record<string, number>): AgentStatus {
-  const sessionsDir = path.join(agentsDir, agentId, "sessions");
+  const agentRoot = path.join(agentsDir, agentId);
   const now = Date.now();
   let lastActive: number | null = null;
   let lastAssistantTs: number | null = null;
@@ -102,11 +103,9 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string,
   const port = agentPorts[agentId];
   let isPortListening = false;
   
-  // 从 sessions.json 获取最近活跃时间
+  // 从会话索引（sessions.json 或 11.x SQLite）获取最近活跃时间
   try {
-    const sessionsPath = path.join(sessionsDir, "sessions.json");
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const sessions = readSessionIndex(agentRoot);
     for (const val of Object.values(sessions)) {
       const ts = (val as any).updatedAt || 0;
       if (ts > (lastActive || 0)) lastActive = ts;
@@ -116,9 +115,9 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string,
   // 扫描最近的 jsonl 文件，找最近的 assistant 消息时间
   // 改进：不仅检查 assistant 消息，也检查 tool 调用和 user 消息
   try {
-    const files = fs.readdirSync(sessionsDir)
-      .filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."))
-      .map(f => ({ name: f, mtime: fs.statSync(path.join(sessionsDir, f)).mtimeMs }))
+    const files = listTranscriptSources(agentRoot)
+      .filter(s => !s.name.includes(".deleted."))
+      .map(s => ({ name: s.name, mtime: s.mtimeMs, read: s.read }))
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, FILE_SCAN_COUNT); // 检查最近的文件
 
@@ -126,7 +125,7 @@ function getAgentState(agentId: string, instanceName: string, agentsDir: string,
       // 检查最近修改过的文件
       if (now - file.mtime > FILE_SCAN_RECENT_MS) continue;
 
-      const content = fs.readFileSync(path.join(sessionsDir, file.name), "utf-8");
+      const content = file.read();
       const lines = content.trim().split("\n");
       // 从后往前扫描，找最近的活动
       for (let i = lines.length - 1; i >= Math.max(0, lines.length - FILE_SCAN_LINES); i--) {
@@ -190,7 +189,7 @@ function getConfiguredAgentIds(instances: ReturnType<typeof getOpenClawInstances
   for (const inst of instances) {
     try {
       const cfg = JSON.parse(fs.readFileSync(inst.configPath, "utf-8"));
-      const list = Array.isArray(cfg?.agents?.list) ? cfg.agents.list : [];
+      const list = getAgentList(cfg);
       for (const a of list) {
         if (a && typeof a.id === "string" && a.id) ids.add(a.id);
       }

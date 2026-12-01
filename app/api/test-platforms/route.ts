@@ -3,7 +3,8 @@ import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { pathToFileURL } from "url";
-import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentSessionsPath, getAllAgents } from "@/lib/openclaw-paths";
+import { OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAgentRoot, getAllAgents } from "@/lib/openclaw-paths";
+import { getAgentList, readSessionIndex } from "@/lib/openclaw-compat";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 const CONFIG_PATH = OPENCLAW_CONFIG_PATH;
 const QQBOT_TOKEN_URL = "https://bots.qq.com/app/getAppAccessToken";
@@ -100,11 +101,9 @@ function runCurlJson(url: string, options: { method?: string; headers?: string[]
 // Each feishu app has its own open_id namespace, so we must use per-agent open_ids
 function getFeishuDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -319,11 +318,9 @@ async function testDiscord(
 
 function getDiscordDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -354,11 +351,9 @@ function getDiscordAllowlistUser(discordConfig: any): string | null {
 
 function getChannelDmUser(agentId: string, channel: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     const pattern = new RegExp(`^agent:[^:]+:${channel}:direct:(.+)$`);
@@ -388,11 +383,9 @@ function stripChannelTarget(value: string | null | undefined, channel: string): 
 
 function getYuanbaoDmContext(agentId: string): YuanbaoDmContext | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let best: YuanbaoDmContext | null = null;
     let bestTime = 0;
 
@@ -508,11 +501,9 @@ function getChannelAllowlistUser(channelConfig: any): string | null {
 // Find the most recent telegram DM chat_id for a given agent
 function getTelegramDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -766,11 +757,9 @@ async function testGenericChannel(
 // Find the most recent whatsapp DM user for a given agent
 function getWhatsappDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -802,11 +791,9 @@ function getWhatsappAllowlistUser(whatsappConfig: any): string | null {
 // Find the most recent qqbot DM user for a given agent
 function getQqbotDmUser(agentId: string): string | null {
   try {
-    const sessionsPath = getAgentSessionsPath(agentId);
-    if (!sessionsPath || !fs.existsSync(sessionsPath)) return null;
-    
-    const raw = fs.readFileSync(sessionsPath, "utf-8");
-    const sessions = JSON.parse(raw);
+    const agentRoot = getAgentRoot(agentId);
+    if (!agentRoot) return null;
+    const sessions = readSessionIndex(agentRoot);
     let bestId: string | null = null;
     let bestTime = 0;
     for (const [key, val] of Object.entries(sessions)) {
@@ -1109,7 +1096,7 @@ export async function POST() {
     const gatewayPort = config.gateway?.port || 18789;
     const gatewayToken = config.gateway?.auth?.token || "";
 
-    let agentList = config.agents?.list || [];
+    let agentList = getAgentList(config);
     if (agentList.length === 0) {
       try {
         const allAgents = getAllAgents();

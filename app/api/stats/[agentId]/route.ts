@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { findAgentInstance } from "@/lib/openclaw-paths";
+import { listTranscriptSources } from "@/lib/openclaw-compat";
 import {
   ByDay,
   mergeDay,
@@ -16,21 +17,17 @@ import {
  * 历史（已删除文件）由 stats-daily.json 的 lockedByDay 提供，二者互斥合并。
  */
 function parsePresentSessions(agentId: string, agentsDir: string): ByDay {
-  const sessionsDir = path.join(agentsDir, agentId, "sessions");
+  const agentRoot = path.join(agentsDir, agentId);
   const byDay: ByDay = {};
 
-  let files: string[];
-  try {
-    files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted.") && !f.includes(".trajectory."));
-  } catch {
-    return byDay;
-  }
+  // 7.x: sessions/*.jsonl；11.x: agent SQLite（以 jsonl 文本返回）
+  const files = listTranscriptSources(agentRoot)
+    .filter(s => !s.name.includes(".deleted.") && !s.name.includes(".trajectory."));
 
   for (const file of files) {
-    const filePath = path.join(sessionsDir, file);
     let content: string;
     try {
-      content = fs.readFileSync(filePath, "utf-8");
+      content = file.read();
     } catch { continue; }
 
     const lines = content.trim().split("\n");

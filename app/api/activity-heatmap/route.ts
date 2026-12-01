@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { OPENCLAW_HOME, getAllAgentsDirs } from "@/lib/openclaw-paths";
+import { hasSessionStore, listTranscriptSources } from "@/lib/openclaw-compat";
 
 // Server-side cache: 5 min TTL
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -31,15 +32,13 @@ function buildHeatmapData() {
       processedAgents.add(agentId);
 
       const grid: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
-      const sessionsDir = path.join(agentsDir, agentId, "sessions");
-      let files: string[];
-      try {
-        files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
-      } catch { continue; }
+      const agentRoot = path.join(agentsDir, agentId);
+      if (!hasSessionStore(agentRoot)) continue;
+      const files = listTranscriptSources(agentRoot).filter(s => !s.name.includes(".deleted."));
 
       for (const file of files) {
         let content: string;
-        try { content = fs.readFileSync(path.join(sessionsDir, file), "utf-8"); } catch { continue; }
+        try { content = file.read(); } catch { continue; }
 
         for (const line of content.trim().split("\n")) {
           let entry: any;

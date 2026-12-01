@@ -3,6 +3,7 @@ import { promises as fs, existsSync } from 'fs'
 import path from 'path'
 import { parseJsonText } from '@/lib/json'
 import { getOpenClawInstances } from '@/lib/openclaw-paths'
+import { getAgentList, hasSessionStore, listTranscriptSources, readSessionIndex, readTranscript, sessionStorage } from '@/lib/openclaw-compat'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -119,9 +120,7 @@ function readIdentityName(agentId: string, openclawDir: string, agentDir?: strin
 }
 
 async function loadAgentList(config: any, agentsDir: string, openclawDir: string): Promise<AgentConfigEntry[]> {
-  const configured = Array.isArray(config?.agents?.list)
-    ? config.agents.list.filter((agent: any) => agent && typeof agent.id === 'string' && agent.id)
-    : []
+  const configured = getAgentList(config)
   
   // 如果有配置的 agent 列表，增强它们的名称信息
   if (configured.length > 0) {
@@ -461,11 +460,11 @@ async function parseSubagentActivityEvents(
   const sessionId = resolveSubagentSessionId(childSessionKey, sessionsIndex)
   if (!sessionId) return []
   
-  // 先在当前实例中查找
-  let transcriptPath = path.join(agentSessionsDir, `${sessionId}.jsonl`)
+  // 先在当前实例中查找（7.x: sessions/<id>.jsonl；11.x: agent SQLite）
+  let transcript = readTranscript(path.dirname(agentSessionsDir), sessionId)
   
   // 如果当前实例没有，跨实例查找（独立 profile 模式下 session 在各自实例中）
-  if (!existsSync(transcriptPath)) {
+  if (transcript == null) {
     // 从 childSessionKey 提取 agentId（格式: agent:<agentId>:subagent:<sessionId>）
     const agentIdMatch = childSessionKey.match(/^agent:([^:]+):/)
     if (agentIdMatch) {
@@ -474,25 +473,23 @@ async function parseSubagentActivityEvents(
       const home = require('os').homedir()
       
       // 在目标 agent 的独立实例中查找
-      const crossInstancePaths = [
-        path.join(home, `.openclaw-${profile}`, 'agents', targetAgentId, 'sessions', `${sessionId}.jsonl`),
-        path.join(home, `.openclaw-${profile}`, 'agents', 'main', 'sessions', `${sessionId}.jsonl`),
-        path.join(home, '.openclaw', 'agents', targetAgentId, 'sessions', `${sessionId}.jsonl`),
+      const crossInstanceRoots = [
+        path.join(home, `.openclaw-${profile}`, 'agents', targetAgentId),
+        path.join(home, `.openclaw-${profile}`, 'agents', 'main'),
+        path.join(home, '.openclaw', 'agents', targetAgentId),
       ]
       
-      for (const p of crossInstancePaths) {
-        if (existsSync(p)) {
-          transcriptPath = p
-          break
-        }
+      for (const root of crossInstanceRoots) {
+        transcript = readTranscript(root, sessionId)
+        if (transcript != null) break
       }
     }
   }
   
-  if (!existsSync(transcriptPath)) return []
+  if (transcript == null) return []
 
   try {
-    const content = await fs.readFile(transcriptPath, 'utf8')
+    const content = transcript
     const lines = content.split('\n').filter(l => l.trim())
     const events: SubagentActivityEvent[] = []
     for (let i = 0; i < lines.length; i++) {
@@ -596,13 +593,13 @@ async function parseSubagentActivityEvents(
 
 async function parseSubagentsFromSessionFile(
   agentSessionsDir: string,
-  filePath: string,
+  readContent: () => Promise<string>,
   sessionKey: string,
   sessionsIndex?: SessionsIndex,
 ): Promise<SubagentInfo[]> {
   const subagents: SubagentInfo[] = []
   try {
-    const content = await fs.readFile(filePath, 'utf8')
+    const content = await readContent()
     const lines = content.split('\n').filter(l => l.trim())
 
     const activeSubtasks = new Map<string, { label: string; at: number; childSessionKey?: string }>()
@@ -724,15 +721,17 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
   const allSubagents: SubagentInfo[] = []
   try {
     const cutoff = Date.now() - SESSION_LOOKBACK_MS
-    const sessionFiles: Array<{ sessionKey: string; filePath: string; updatedAt: number }> = []
+    const sessionFiles: Array<{ sessionKey: string; filePath: string; updatedAt: number; read: () => Promise<string> }> = []
     const knownFilePaths = new Set<string>()
     const subagentSessionIds = new Set<string>()
     let sessionsIndex: SessionsIndex = {}
+    // 7.x: sessions.json + sessions/*.jsonl；11.x: agent SQLite（transcript 以 jsonl 文本返回）
+    const agentRoot = path.dirname(agentSessionsDir)
+    const sources = new Map(listTranscriptSources(agentRoot).map((s) => [s.sessionId, s]))
     const sessionsIndexPath = path.join(agentSessionsDir, 'sessions.json')
-    if (existsSync(sessionsIndexPath)) {
+    if (sessionStorage(agentRoot) === 'sqlite' || existsSync(sessionsIndexPath)) {
       try {
-        const sessionsIndexRaw = await fs.readFile(sessionsIndexPath, 'utf8')
-        sessionsIndex = JSON.parse(sessionsIndexRaw) as SessionsIndex
+        sessionsIndex = readSessionIndex(agentRoot) as SessionsIndex
         for (const [sessionKey, meta] of Object.entries(sessionsIndex)) {
           if (!meta || typeof meta.sessionId !== 'string' || !meta.sessionId) continue
           if (sessionKey.includes(':subagent:')) {
@@ -740,20 +739,16 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
             continue
           }
           const filePath = path.join(agentSessionsDir, `${meta.sessionId}.jsonl`)
-          if (!existsSync(filePath)) continue
+          const source = sources.get(meta.sessionId)
+          if (!source) continue
           let updatedAt = 0
           if (typeof meta.updatedAt === 'number' && meta.updatedAt > 0) {
             updatedAt = meta.updatedAt
           } else {
-            try {
-              const stat = await fs.stat(filePath)
-              updatedAt = stat.mtimeMs
-            } catch {
-              updatedAt = 0
-            }
+            updatedAt = source.mtimeMs || 0
           }
           if (updatedAt > 0 && updatedAt < cutoff) continue
-          sessionFiles.push({ sessionKey, filePath, updatedAt })
+          sessionFiles.push({ sessionKey, filePath, updatedAt, read: source.readAsync })
           knownFilePaths.add(filePath)
         }
       } catch {
@@ -764,21 +759,21 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
     // Fallback: include recent parent session files that are missing in sessions.json mapping.
     try {
       const orphanCutoff = Date.now() - ORPHAN_FALLBACK_WINDOW_MS
-      const files = await fs.readdir(agentSessionsDir)
-      for (const file of files) {
+      for (const source of sources.values()) {
+        const file = source.name
         if (!file.endsWith('.jsonl')) continue
         if (file.startsWith('probe-')) continue
         const filePath = path.join(agentSessionsDir, file)
         if (knownFilePaths.has(filePath)) continue
         const sessionId = file.slice(0, -'.jsonl'.length)
         if (subagentSessionIds.has(sessionId)) continue
-        const stat = await fs.stat(filePath)
-        if (stat.mtimeMs < orphanCutoff) continue
-        if (stat.mtimeMs < cutoff) continue
+        if (source.mtimeMs < orphanCutoff) continue
+        if (source.mtimeMs < cutoff) continue
         sessionFiles.push({
           sessionKey: `agent:${agentId}:orphan:${sessionId}`,
           filePath,
-          updatedAt: stat.mtimeMs,
+          updatedAt: source.mtimeMs,
+          read: source.readAsync,
         })
       }
     } catch {
@@ -787,7 +782,7 @@ async function parseSubagents(agentSessionsDir: string, agentId: string): Promis
 
     sessionFiles.sort((a, b) => b.updatedAt - a.updatedAt)
     const candidates = sessionFiles.slice(0, MAX_PARENT_SESSIONS_TO_PARSE)
-    const nested = await Promise.all(candidates.map((s) => parseSubagentsFromSessionFile(agentSessionsDir, s.filePath, s.sessionKey, sessionsIndex)))
+    const nested = await Promise.all(candidates.map((s) => parseSubagentsFromSessionFile(agentSessionsDir, s.read, s.sessionKey, sessionsIndex)))
     const dedupe = new Set<string>()
     for (const list of nested) {
       for (const sub of list) {
@@ -816,15 +811,8 @@ async function parseDirectTasks(
   const directTasks: SubagentInfo[] = []
   
   try {
-    const sessionsIndexPath = path.join(agentSessionsDir, 'sessions.json')
-    let sessionsIndex: SessionsIndex = {}
-    
-    if (existsSync(sessionsIndexPath)) {
-      try {
-        const raw = await fs.readFile(sessionsIndexPath, 'utf8')
-        sessionsIndex = JSON.parse(raw) as SessionsIndex
-      } catch {}
-    }
+    const agentRoot = path.dirname(agentSessionsDir)
+    const sessionsIndex: SessionsIndex = readSessionIndex(agentRoot) as SessionsIndex
     
     const now = Date.now()
     const cutoff = now - DIRECT_TASK_WINDOW_MS
@@ -858,11 +846,11 @@ async function parseDirectTasks(
     
     // 检查最近的几个 sessions
     for (const session of recentSessions.slice(0, 5)) {
-      const transcriptPath = path.join(agentSessionsDir, `${session.sessionId}.jsonl`)
-      if (!existsSync(transcriptPath)) continue
+      const transcript = readTranscript(agentRoot, session.sessionId)
+      if (transcript == null) continue
       
       try {
-        const content = await fs.readFile(transcriptPath, 'utf8')
+        const content = transcript
         const lines = content.split('\n').filter(l => l.trim())
         
         // 检查是否有最近的活动（assistant 消息或 tool 调用）
@@ -1000,10 +988,8 @@ async function parseSubagentsEnhanced(agentSessionsDir: string, agentId: string)
 async function parseCronJobs(agentSessionsDir: string, cronJobsForAgent: CronStoreJob[]): Promise<CronJobInfo[]> {
   if (cronJobsForAgent.length === 0) return []
 
-  const sessionsIndexPath = path.join(agentSessionsDir, 'sessions.json')
-  const sessionsIndex = existsSync(sessionsIndexPath)
-    ? JSON.parse(await fs.readFile(sessionsIndexPath, 'utf8')) as Record<string, any>
-    : {}
+  const agentRoot = path.dirname(agentSessionsDir)
+  const sessionsIndex = readSessionIndex(agentRoot) as Record<string, any>
 
   const cronJobs: CronJobInfo[] = []
 
@@ -1022,9 +1008,8 @@ async function parseCronJobs(agentSessionsDir: string, cronJobsForAgent: CronSto
     let transcriptStatus: ReturnType<typeof inferCronStatusFromTranscript> | null = null
 
     if (latest) {
-      const transcriptPath = path.join(agentSessionsDir, `${latest.sessionId}.jsonl`)
-      if (existsSync(transcriptPath)) {
-        const transcript = await fs.readFile(transcriptPath, 'utf8')
+      const transcript = readTranscript(agentRoot, latest.sessionId)
+      if (transcript != null) {
         transcriptStatus = inferCronStatusFromTranscript(transcript.split('\n').filter((line) => line.trim()), latest.updatedAt)
       }
     }
@@ -1079,11 +1064,23 @@ export async function GET() {
         let lastActive = 0          // 任意 session 文件 mtime：用于"近期存活"判断（online/offline）
         let newestJsonl = ''
         let newestJsonlMtime = 0
+        let newestRead: (() => Promise<string>) | null = null
         let agentSessionsDir = ''
 
         if (existsSync(agentsDir)) {
           agentSessionsDir = path.join(agentsDir, agent.id, 'sessions')
-          if (existsSync(agentSessionsDir)) {
+          const agentRoot = path.join(agentsDir, agent.id)
+          if (sessionStorage(agentRoot) === 'sqlite') {
+            // 11.x: 会话在 agent SQLite 中，活跃时间取最新一条 transcript 事件时间
+            for (const source of listTranscriptSources(agentRoot)) {
+              if (source.mtimeMs > lastActive) lastActive = source.mtimeMs
+              if (source.mtimeMs > newestJsonlMtime) {
+                newestJsonlMtime = source.mtimeMs
+                newestJsonl = source.name
+                newestRead = source.readAsync
+              }
+            }
+          } else if (existsSync(agentSessionsDir)) {
             try {
               const files = await fs.readdir(agentSessionsDir)
               for (const file of files) {
@@ -1098,6 +1095,7 @@ export async function GET() {
                   if (stat.mtimeMs > newestJsonlMtime) {
                     newestJsonlMtime = stat.mtimeMs
                     newestJsonl = filePath
+                    newestRead = () => fs.readFile(filePath, 'utf8')
                   }
                 }
               }
@@ -1107,9 +1105,9 @@ export async function GET() {
 
         // "working" 仅依据最近的真实消息内容时间戳，避免启动时恢复/锁文件刷新 mtime 造成误报"工作中"
         let lastContentTs = 0
-        if (newestJsonl && (now - newestJsonlMtime) <= AGENT_WORKING_THRESHOLD_MS) {
+        if (newestJsonl && newestRead && (now - newestJsonlMtime) <= AGENT_WORKING_THRESHOLD_MS) {
           try {
-            const content = await fs.readFile(newestJsonl, 'utf8')
+            const content = await newestRead()
             const lines = content.split('\n')
             for (let i = lines.length - 1; i >= 0 && i >= lines.length - 40; i--) {
               const line = lines[i].trim()
@@ -1136,7 +1134,7 @@ export async function GET() {
         // Parse subagents for online agents - 使用改进的函数
         let subagents: SubagentInfo[] | undefined
         let cronJobs: CronJobInfo[] | undefined
-        if (state !== 'offline' && agentSessionsDir && existsSync(agentSessionsDir)) {
+        if (state !== 'offline' && agentSessionsDir && hasSessionStore(path.dirname(agentSessionsDir))) {
           // 使用改进的函数，可以检测直接任务和 spawn 任务
           subagents = await parseSubagentsEnhanced(agentSessionsDir, agent.id)
           if (subagents.length === 0) subagents = undefined

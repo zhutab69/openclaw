@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getOpenClawInstances } from "@/lib/openclaw-paths";
+import { hasSessionStore, listTranscriptSources } from "@/lib/openclaw-compat";
 
 // 30秒内存缓存
 let statsCache: { data: any; ts: number } | null = null;
@@ -44,15 +45,14 @@ export async function GET() {
 
       // 并行处理所有 agent
       await Promise.all(agentIds.map(async (agentId) => {
-        const sessionsDir = path.join(agentsDir, agentId, "sessions");
-        let fileNames: string[];
-        try {
-          fileNames = (await fs.promises.readdir(sessionsDir)).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
-        } catch { return; }
+        const agentRoot = path.join(agentsDir, agentId);
+        if (!hasSessionStore(agentRoot)) return;
+        // 7.x: sessions/*.jsonl；11.x: agent SQLite（以 jsonl 文本返回）
+        const sources = listTranscriptSources(agentRoot).filter(s => !s.name.includes(".deleted."));
 
-        // 并行读取所有 JSONL 文件
-        const fileContents = await Promise.all(fileNames.map(async (file) => {
-          try { return await fs.promises.readFile(path.join(sessionsDir, file), "utf-8"); } catch { return null; }
+        // 并行读取所有会话记录
+        const fileContents = await Promise.all(sources.map(async (source) => {
+          try { return await source.readAsync(); } catch { return null; }
         }));
 
         for (const content of fileContents) {

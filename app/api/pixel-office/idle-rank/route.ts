@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { OPENCLAW_HOME, getAllAgentsDirs } from "@/lib/openclaw-paths";
+import { hasSessionStore, listTranscriptSources } from "@/lib/openclaw-compat";
 
 // Time thresholds for idle rank calculation
 const ACTIVE_GAP_MS = 2 * 60 * 1000;  // 2 minutes — gaps longer than this count as idle
@@ -39,18 +40,16 @@ function buildIdleRankData() {
       if (processedAgents.has(agentId)) continue;
       processedAgents.add(agentId);
 
-      const sessionsDir = path.join(agentsDir, agentId, "sessions");
-      let files: string[];
-      try {
-        files = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
-      } catch { continue; }
+      const agentRoot = path.join(agentsDir, agentId);
+      if (!hasSessionStore(agentRoot)) continue;
+      const files = listTranscriptSources(agentRoot).filter(s => !s.name.includes(".deleted."));
 
       let totalOnlineMs = 0;
       let totalActiveMs = 0;
 
       for (const file of files) {
         let content: string;
-        try { content = fs.readFileSync(path.join(sessionsDir, file), "utf-8"); } catch { continue; }
+        try { content = file.read(); } catch { continue; }
 
         const timestamps: number[] = [];
         for (const line of content.trim().split("\n")) {

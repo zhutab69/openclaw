@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { getConfigCache, setConfigCache } from "@/lib/config-cache";
-import { getOpenClawInstances, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents, getAgentSessionsPath, findAgentInstance } from "@/lib/openclaw-paths";
+import { getOpenClawInstances, OPENCLAW_CONFIG_PATH, OPENCLAW_HOME, getAllAgents, getAgentRoot, findAgentInstance } from "@/lib/openclaw-paths";
+import { getAgentList, hasSessionStore, listTranscriptSources, readSessionIndex } from "@/lib/openclaw-compat";
 import { shouldHidePlatformChannel } from "@/lib/platforms";
 import { readLockedByDay } from "@/lib/openclaw-stats";
 import { enrichModelMeta } from "@/lib/known-providers";
@@ -31,7 +32,7 @@ function readAgentPorts(): Record<string, number> {
   try {
     const raw = fs.readFileSync(CONFIG_PATH, "utf-8");
     const config = JSON.parse(raw);
-    const agentList = config.agents?.list || [];
+    const agentList = getAgentList(config);
     const home = require("os").homedir();
     
     for (const agent of agentList) {
@@ -80,7 +81,7 @@ function getAgentSessionStatus(agentId: string): SessionStatus {
   const instance = findAgentInstance(agentId);
   if (!instance) return result;
   
-  const sessionsDir = path.join(instance.agentsDir, agentId, 'sessions');
+  const agentRoot = path.join(instance.agentsDir, agentId);
   
   const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   
@@ -94,23 +95,22 @@ function getAgentSessionStatus(agentId: string): SessionStatus {
   const dailyTokens: Record<string, number> = {};
   for (const d of weekDates) { dailyResponseTimes[d] = []; dailyTokens[d] = 0; }
   
-  let files: string[];
+  // 会话记录：7.x 为 sessions/*.jsonl，11.x 为 agent SQLite（同样以 jsonl 文本返回）
+  let files: ReturnType<typeof listTranscriptSources>;
+  if (!hasSessionStore(agentRoot)) return result;
   try {
-    const allFiles = fs.readdirSync(sessionsDir).filter(f => f.endsWith(".jsonl") && !f.includes(".deleted."));
+    const allFiles = listTranscriptSources(agentRoot).filter(s => !s.name.includes(".deleted."));
     // 只读最近7天修改过的文件
     const cutoff = Date.now() - 7 * 86400000;
-    files = allFiles.filter(f => {
-      try { return fs.statSync(path.join(sessionsDir, f)).mtimeMs >= cutoff; } catch { return false; }
-    });
+    files = allFiles.filter(s => s.mtimeMs >= cutoff);
   } catch { return result; }
 
   // 使用 Set 来统计唯一的 session
   const sessionKeys = new Set<string>();
 
   for (const file of files) {
-    const filePath = path.join(sessionsDir, file);
     let content: string;
-    try { content = fs.readFileSync(filePath, "utf-8"); } catch { continue; }
+    try { content = file.read(); } catch { continue; }
 
     const lines = content.trim().split("\n");
     const messages: { role: string; ts: string; stopReason?: string }[] = [];
@@ -404,7 +404,7 @@ export async function GET() {
       return fb || "unknown";
     };
 
-    let agentList = config.agents?.list || [];
+    let agentList = getAgentList(config);
     const bindings = config.bindings || [];
     const channels = config.channels || {};
     const feishuAccounts = channels.feishu?.accounts || {};
@@ -426,10 +426,10 @@ export async function GET() {
     const sessionsMap = new Map<string, any>();
     for (const agentId of agentIds) {
       try {
-        const sessionsPath = getAgentSessionsPath(agentId);
-        if (sessionsPath && fs.existsSync(sessionsPath)) {
-          const raw = fs.readFileSync(sessionsPath, "utf-8");
-          sessionsMap.set(agentId, JSON.parse(raw));
+        const agentRoot = getAgentRoot(agentId);
+        if (agentRoot) {
+          const index = readSessionIndex(agentRoot);
+          if (Object.keys(index).length > 0) sessionsMap.set(agentId, index);
         }
       } catch {}
     }
