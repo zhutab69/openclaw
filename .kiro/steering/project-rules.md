@@ -22,7 +22,15 @@ inclusion: always
 
 ### 2.1 配置文件为唯一数据源
 
-- 所有 agent 配置（main agent 和 sub-agent）都在 `C:\Users\zhuyulin\.openclaw\openclaw.json` 的 `agents.list` 中
+- 所有 agent 配置（main agent 和 sub-agent）都在 `C:\Users\zhuyulin\.openclaw\openclaw.json` 中，位置随 OpenClaw 版本不同：
+  - **2026.8 起（当前生产 2026.11.12）**：`agents.entries`，以 agentId 为 key 的对象，条目里没有 `id` 字段
+  - **2026.7.x 及以前**：`agents.list`，数组，每项带 `id`
+- **一律通过兼容函数读取，不要直接访问其中任一结构**（两种结构都要能跑，回滚到旧版本时才不会坏）：
+  - Python：`openclaw_compat.py` 的 `agent_list(cfg)` / `agent_entry(cfg, id)`
+  - PowerShell：`OpenClaw.ps1` 的 `Get-AgentList`
+  - TypeScript（Bot Review）：`lib/openclaw-compat.ts` 的 `getAgentList` / `getAgentEntry`
+  - `dashboard-server.cjs`：`_agentList(config)`
+- 11.x 的会话也不再是 `sessions.json` / `*.jsonl`，而是每个 agent 的 `openclaw-agent.sqlite`；定制代码只能**只读**打开，读法同样走上述兼容层（`read_sessions` / `readSessionIndex` 等）
 - Agent 信息包括：id、name、port、model、identity.emoji、workspace 等
 - 代码必须支持任意数量的 agent，不能假设固定数量
 
@@ -36,7 +44,7 @@ inclusion: always
 
 ✅ **正确**：
 - 从配置读取：`agent.port || 18789`
-- 动态遍历：`config.agents.list.forEach(agent => ...)`
+- 动态遍历：`getAgentList(config).forEach(agent => ...)`（兼容 `agents.entries` / `agents.list`）
 - 使用配置字段：`agent.name || agent.id`
 
 ### 2.3 配置读取优先级
@@ -48,7 +56,7 @@ inclusion: always
 
 ### 2.4 添加新 Agent 的流程
 
-1. 在 `openclaw.json` 的 `agents.list` 中添加配置
+1. 在 `openclaw.json` 的 `agents.entries`（11.x）中添加配置（7.x 为 `agents.list`）
 2. 创建对应的 workspace 目录（如需要）
 3. 重启 OpenClaw 服务
 4. **无需修改任何代码**
@@ -61,13 +69,13 @@ inclusion: always
 
 1. `OpenClaw.ps1` — 从 `openclaw.json` 读取 agent 端口
 2. `OpenClaw-bot-review/app/api/config/route.ts` — 从 `openclaw.json` 读取端口
-3. `C:\Users\zhuyulin\.openclaw\workspace\dashboard-server.js` — 需要手动同步（待优化）
+3. `C:\Users\zhuyulin\.openclaw\workspace\dashboard-server.cjs` — 从配置读取
 
-修改端口时，只需修改 `openclaw.json` 中的 `agents.list[].port` 字段。
+子 agent 的实际监听端口以各自 profile 配置 `C:\Users\zhuyulin\.openclaw-<profile>\openclaw.json` 的 `gateway.port` 为准（profile 名见 `agent-profiles.json`）。
 
 ## 4. 文件编码规则
 
-修改 `dashboard-server.js` 和 `dashboard.html` 时：
+修改 `dashboard-server.cjs` 和 `dashboard.html` 时：
 - **必须用 Python** 读写，保持 UTF-8 无 BOM 编码
 - **禁止用 PowerShell** 的 `Get-Content` + `WriteAllText`，会导致中文乱码
 
@@ -82,7 +90,9 @@ with open(fpath, 'w', encoding='utf-8') as f:
 
 ## 5. openclaw.json 修改规则
 
-`sync_models.py` 只能更新 `models` 和 `agents.defaults`，**禁止覆盖 `agents.list`**，否则会丢失所有子 agent 配置。
+`sync_models.py` 只能更新 `models` 和 `agents.defaults`，**禁止覆盖 agent 列表（11.x 的 `agents.entries` / 7.x 的 `agents.list`）**，否则会丢失所有子 agent 配置。11.x 新增模型时要同时写入 `agents.defaults.modelPolicy.allow`（`sync_models.py` 已处理）。
+
+11.x 的 cron 任务、投递队列、会话都在 SQLite 里，**禁止用脚本直接写这些库**（网关独占写入）。改 cron 用 `openclaw cron edit <id> ...`，改配置后用 `openclaw config validate` 校验。
 
 ## 6. 任务完整性校验规则（必须遵守）
 
@@ -137,6 +147,7 @@ with open(fpath, 'w', encoding='utf-8') as f:
 - `wakeMode` 必须设为 `"now"`（避免依赖心跳周期）
 - `staggerMs` 设为 `0`（不需要随机延迟）
 - 任务执行结果通过 `delivery.mode: "announce"` 发送，与任务逻辑解耦
+- 11.x 补充：投递到微信（`openclaw-weixin`）必须带 `delivery.accountId`（真实账号见 `~\.openclaw\openclaw-weixin\accounts.json`），否则 11.x 传 `default`，微信插件报 `account not configured`。同时 11.x 会把这个账号套用到该任务内所有 `message` 调用，任务内再发企业微信会报 `Unknown account`。这是坚持"任务内不调 message"的又一个理由（详见升级指引 §15.6）
 
 ## 8. 项目文件结构
 
@@ -144,7 +155,11 @@ with open(fpath, 'w', encoding='utf-8') as f:
 - `StartOpenClaw.bat` — 启动入口（调用 ps1）
 - `kiro-gateway/` — Kiro Gateway 项目
 - `sync_models.py` — 模型同步脚本（根目录，合并了 Kiro Gateway 模型获取 + sub-agent 同步）
-- `node-v22.22.1-win-x64/` — Node.js + OpenClaw 2026.3.13
+- `openclaw_compat.py` — 7.x / 11.x 配置与会话结构的兼容读取层
+- `quiet-node-warnings.cjs` — 网关进程预加载，只过滤 Node 24 的 FD 噪声警告
+- `node-v24.22.3-win-x64/` — 当前运行时：Node 24.22.3 + OpenClaw 2026.11.12
+- `node-v22.23.2-win-x64/` — 回滚运行时：Node 22.23.2 + OpenClaw 2026.7.1-2（回滚方法见升级指引 §15）
+- `UPGRADE-OPTIMIZATION-GUIDE.md` — 升级指引，顶部有按版本的索引
 - `C:\Users\zhuyulin\.openclaw\openclaw.json` — OpenClaw 主配置
-- `C:\Users\zhuyulin\.openclaw\workspace\dashboard-server.js` — 多 agent 监控服务
+- `C:\Users\zhuyulin\.openclaw\workspace\dashboard-server.cjs` — 多 agent 监控服务（仓库内镜像：`workspace-custom/`）
 - `C:\Users\zhuyulin\.openclaw\workspace\dashboard.html` — 监控页面

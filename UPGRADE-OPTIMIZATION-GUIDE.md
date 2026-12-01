@@ -33,7 +33,28 @@
 
 # OpenClaw 升级优化指南
 
-> 记录 OpenClaw 2026.3.13 → 2026.5.7 升级后的所有优化操作，供下次升级参考。
+> 本指南按**升级点**（版本区间）分章记录，每章只描述当时那个版本的情况。早期章节保留原文、不随后续升级改写，
+> 这样回看或回滚到某个旧版本时，对应章节仍然准确。**先看下面的版本索引，按"从哪个版本升到哪个版本"选章节。**
+> 文件开头那段启动日志是 2026.5.7 时期的输出，仅作历史参照。
+
+## 版本索引（先看这里）
+
+**当前生产：OpenClaw 2026.11.12 + Node 24.22.3**（2026-12-01 切换）。回滚点：OpenClaw 2026.7.1-2 + Node 22.23.2。
+
+| 升级点 | 章节 | 状态 | 说明 |
+|---|---|---|---|
+| 2026.3.13 → 2026.5.7 | §1 – §9 | 历史 | 5.7 时期的性能补丁、配置、启动器、Bot Review 注意事项。**§1.4 – §1.6 的 dist 补丁在 7.x 起不再适用**（见 §11.3） |
+| 2026.5.7 → 2026.7.1(-2) | §10（预评估）、§11（沙箱 + 生产实测）、§12（升级后运维） | 历史 | Node 22.23.2、首次 SQLite 迁移、npm 修剪 / PATH 问题 |
+| 2026.7.1-2 → 2026.8.2 | §13 | 评估，未执行 | `agents.list` → `agents.entries` 等破坏性变更首次出现 |
+| 2026.7.1-2 → 2026.9.4 | §14 | 评估，未执行 | 9.3 起必须 Node 24/26 |
+| **2026.7.1-2 → 2026.11.12** | **§15** | **已执行，当前生产** | 定制层双结构兼容、会话进 SQLite、插件钩子授权、启动器针对 11.x 的调整、回滚步骤 |
+| 2026.11.12 → 下一个版本 | §15.10 | 待用 | 下次升级的通用检查清单（从 11.12 出发） |
+
+**各章之间的关系**
+
+- 后面的章节**不覆盖**前面的结论，只在冲突处说明"自某版本起不再适用"。例如 §1.1 的"不要设置 `OPENCLAW_SKIP_STARTUP_MODEL_PREWARM`"在 11.12 仍成立，§1.4 – §1.6 的补丁则从 7.x 起作废。
+- §5「升级检查清单」是 5.7 时期的版本；从 11.12 出发升级请用 §15.10。
+- 所有升级都通用的做法：独立运行时目录 + 隔离沙箱先行 → 完整快照 → 定制层做成新旧结构都兼容 → 停机窗口切换 → 两个渠道端到端测试 → 保留旧运行时和快照作为回滚点。各章都按这个流程走。
 
 ## 升级概览
 
@@ -542,6 +563,8 @@ $env:OPENCLAW_DISABLE_BONJOUR = "1"  # 禁用 Bonjour 网络发现
 
 ## 十、升级到 2026.7.1 专项风险与前置检查
 
+> 〔历史 · 升级点 5.7 → 7.1〕本节为当时的升级前评估，实测结论见 §11。当前生产版本见顶部版本索引。
+
 > 适用：当前 **2026.5.7 → 最新 2026.7.1**（中间约 15 个正式版：5.28 / 6.1 / 6.5–6.11 / 7.1）。
 > ⚠️ 本节结论基于版本跨度 + 公开变更信息 + 指南所依赖内部实现的性质；**未在 2026.7.1 实测**，务必按"沙箱先行"执行。
 
@@ -589,6 +612,8 @@ $env:OPENCLAW_DISABLE_BONJOUR = "1"  # 禁用 Bonjour 网络发现
 ---
 
 ## 十一、2026.5.7 → 2026.7.1-2 沙箱实测结论（2026-08-05）
+
+> 〔历史 · 升级点 5.7 → 7.1-2〕本节描述 7.1-2 及其 Node 22.23.2 运行时，至今仍是**回滚到 7.1-2 时的参考**（§15.8）。本节中的路径、端口、配置键以 7.1-2 为准，不要套用到 11.x。
 
 > 本节是**实测结果**，非推测。沙箱环境：Node v22.23.2 + openclaw 2026.7.1-2，配置目录 `~\.openclaw-upgradetest`，端口 18889。
 > 生产 5.7 的**配置与数据主体未受影响**（5 份配置原样、4 个 sqlite 字节级未变），但**并非完全无痕** ——
@@ -1111,6 +1136,8 @@ Pass --channel <channel> to choose one.
 
 ## 十二、升级后核查与运维改动（2026-08-05 ~ 08-06）
 
+> 〔历史 · 7.1-2 运维期〕12.3 的启动器改动在 11.12 下仍然有效，§15.6 在其基础上又做了调整。
+
 > 12.1 mcporter · 12.2 插件索引冲突提示 · 12.3 启动器运维改动 · 12.4 OpenSpace
 
 ### 12.1 mcporter：未启用，无功能损失
@@ -1363,6 +1390,8 @@ TASK 5 曾删除"监测+自动重启子 agent"。本次按运维要求只加**�
 
 ## 十三、2026.7.1-2 → 2026.8.2（"OpenClaw 2.0"）沙箱预评估（2026-09-02）
 
+> 〔历史 · 评估，未执行〕最终跳过 8.x / 9.x，直接升级到 2026.11.12，见 §15。本节的破坏性变更清单（§13.4）在 11.12 实测中全部出现，§15.3 有对照。
+
 > 结论先行：**暂缓升级，生产保持 2026.7.1-2**。8.2 迁移本体技术可行，但会通过一批破坏性 schema 变更打断本项目**全部定制代码**，真正工作量在改写定制层而非 openclaw 本身。本节是升级前评估记录，供将来排期时直接参考。
 
 ### 13.1 版本与前提（相比 5.7→7.1 更简单的地方）
@@ -1503,3 +1532,162 @@ npm dist-tags（2026-09-17 实测）：`latest=2026.9.4`、`beta=2026.9.4`、`ex
 2. 用新 Node 跑 §13.2 的 junction + `OPENCLAW_HOME` 沙箱，再 `plugins install` → `doctor --fix --yes`。
 
 *复核记录：2026-09-17 —— 目标从 8.2 更新为 9.4；新增 Node 运行时前置条件（9.3 起 + SQLite 截断风险）；插件/skill 侧经实测风险低于 §13 预估。用户决定继续暂缓，本节为纯评估记录，未改动生产。*
+
+---
+
+## 十五、2026.7.1-2 → 2026.11.12 升级实录（2026-11-30 沙箱，2026-12-01 切换生产）
+
+> 〔当前生产 · 升级点 7.1-2 → 11.12〕结论：**已切换，运行正常**。微信、企业微信两个渠道端到端收发通过，5 个网关启动约 84 秒。
+> 回滚点保留：Node 22.23.2 + 7.1-2 运行时目录 + 切换前完整快照（§15.8）。下次从 11.12 出发升级，用 §15.10 的清单。
+
+### 15.1 版本与运行时
+
+| 项 | 值 |
+|---|---|
+| OpenClaw | `2026.11.12`（build `d8f98b6`），`engines.node` 为 `>=24.16.0 <25 \|\| >=26.1.0` |
+| Node | **24.22.3**（npm 11.19.1），官方 zip，SHA256 已校验。没选 26.13.1，因为官方发布 CI 用的是 24.x 线 |
+| 运行时目录 | `D:\Kiro\testopenclaw\node-v24.22.3-win-x64`（全新目录，旧的 `node-v22.23.2-win-x64` 原样保留作回滚） |
+| 微信插件 | `@tencent-weixin/openclaw-weixin@2.4.10`（只装在主配置） |
+| 企业微信插件 | `@wecom/wecom-openclaw-plugin@2026.10.30`（主配置和 4 个子 agent 配置都装） |
+| 跳过的版本 | 8.x、9.x 只做过评估（§13、§14），没上生产 |
+
+### 15.2 切换前必须处理的阻断项
+
+1. **残留的服务标记 `~\.openclaw\gateway.cmd`**：这是 2026.5.7 时期留下的服务启动脚本，没有任何地方引用。11.12 检测到它会认为网关由服务托管，拒绝做 state schema 迁移。处理：改名为 `gateway.cmd.stale-v2026.5.7`（可逆）。**以后每次升级前都要查 `~\.openclaw` 根目录下有没有旧版本留下的 `gateway.cmd` / 服务标记。**
+2. **沙箱目录不能放在 `~\.openclaw*` 命名空间里**：Bot Review 会把 `C:\Users\zhuyulin\.openclaw*` 下的所有目录自动识别为 OpenClaw 实例，沙箱的 `.openclaw-upgradetest`、`.openclaw-ut-*` 会混进面板。切换前把它们整体移到 `C:\Users\zhuyulin\.ocsbx1112\`。
+3. **定制层要先能读新结构**（§15.4）。否则切换后启动器枚举不到子 agent，面板为空，会话清理和统计读到 0 条。
+
+### 15.3 配置与存储变化（`doctor --fix` 自动完成，§13.4 预判的全部出现）
+
+| 变化 | 说明 |
+|---|---|
+| `agents.list`（数组）→ `agents.entries`（以 agentId 为 key 的对象） | 字段内容原样保留，`id` 变成 key，条目内不再有 `id` |
+| `agents.defaults.heartbeat` → 5 个 cron 任务 "Proactive check (&lt;agent&gt;)"，每 30 分钟 | 行为与原 heartbeat 相同，投递目标 `last` |
+| 新增 `agents.defaults.modelPolicy.allow`（22 项），`agents.defaults.models` 保留 | 新增模型要同时写进 `modelPolicy.allow`（`sync_models.py` 已处理） |
+| `tools.exec.ask=off` + `security=full` → `tools.exec.mode=full` | |
+| 删除的键 | `gateway.controlUi.allowInsecureAuth`、`plugins.bundledDiscovery`、`memory.backend/qmd`、`cron.maxConcurrentRuns/runLog`、`browser.profiles.*.color`、`commands.ownerDisplay`、`compaction.truncateAfterCompaction`、`secrets...allowInsecurePath`（删后 secrets 仍可解析，`unresolved=0`） |
+| 新增的键 | `bindings` 4 条（weixin/wecom → main，含 `accountId: "default"` 和 `"*"`）、`agents.ownership=explicit`、`agents.defaults.systemAgent.agentId=main`、`plugins.allow` 增加 `skill-workshop` |
+| state SQLite | 74 → 104 表，`user_version` 1 → 40。cron 任务、运行回执、投递队列都在 `~\.openclaw\state\openclaw.sqlite`，`cron/jobs.json` 只剩 `.migrated` 备份 |
+| 会话 | `sessions.json` 和 `*.jsonl` 全部迁入每个 agent 的 `agents\<id>\agent\openclaw-agent.sqlite`，旧会话还会进**冷归档库**；磁盘上不再有这些文件 |
+| `exec-approvals.json` | 迁入 SQLite |
+
+迁移不可逆：迁移后的目录不能再给 7.1-2 用，回滚必须从快照恢复（§15.8）。
+
+### 15.4 定制层改造：新旧两种结构都兼容
+
+原则：**所有定制代码通过兼容层读取 agent 列表和会话，SQLite 只读打开（网关独占写入）**。这样 7.1-2 和 11.12 都能跑，回滚时不用再改代码。
+
+| 文件 | 改动 |
+|---|---|
+| `openclaw_compat.py`（新增） | `agent_list` / `agent_entry` / `uses_entries`；`session_storage` / `read_sessions` / `read_events`（含冷归档）；SQLite 只读 |
+| `sync_models.py` | 改用兼容层；写 `modelPolicy.allow`；SQLite 存储下跳过会话清理（11.x 自带会话维护）；`stats-daily.json` 的统计 rollup 在 SQLite 下冻结，避免重复计数 |
+| `purge_delivery_queue.py`、`memory_flush.py`、`check_cron_false_success.py` | 改用兼容层；cron 读 SQLite |
+| `OpenClaw.ps1` | `Get-AgentList`（先 `agents.entries`，再 `agents.list`） |
+| `workspace-custom/dashboard-server.cjs`（8899） | `_agentList(config)`；cron 读取在 SQLite 下按 `PRAGMA` 探测表结构回退 |
+| Bot Review（19 个文件） | 新增 `lib/openclaw-compat.ts`（`getAgentList`、`readSessionIndex`、`listTranscriptSources`、`readTranscript` 等）；`agent-model` 接口在 SQLite 下不再清理会话覆盖项 |
+
+提交（仅本地分支，2026-12-01 一并推送备份，见 §15.9）：主仓库 `upgrade/openclaw-1112` @ `8503642`；Bot Review `upgrade-openclaw-1112` @ `8d2865e`（Bot Review 已有一个叫 `upgrade` 的分支，所以不能用带斜杠的同名分支）。
+验证：同一份数据下，7.1-2 生产、11.12 沙箱、改造后代码三方 API 返回一致。
+
+### 15.5 切换步骤（2026-12-01 实际执行顺序）
+
+1. **停生产**：确认所有端口空闲、没有 node 网关进程。
+2. **快照**：`robocopy /E /XJ`（排除各目录的 `backups`）+ 对每个 `.sqlite` 用 SQLite 在线 backup 再 `integrity_check` + 生成 `SHA256SUMS.txt`。产物 `~\.openclaw\backups\pre-cutover-1112-20261201-111710`（69,319 文件，3,069 MB，全部 SQLite `ok`）。沙箱开工前另有一份 `pre-upgrade-1112-20261130-153452`。
+3. **新运行时**：解压 Node 24.22.3 到 `D:\Kiro\testopenclaw\node-v24.22.3-win-x64`，在其中全局安装 `openclaw@2026.11.12`。旧运行时目录不动。
+4. **移走沙箱目录**、**处理 `gateway.cmd`**（§15.2）。
+5. **迁移 5 个配置目录**（主配置 + writer/coder/infoer/imager）：每个目录依次 `doctor --fix --yes` → 插件用 `--force` 装到固定版本（§15.1）→ `config validate`。执行前清空当前 shell 的 `OPENCLAW_*` 环境变量，避免指错目录。
+6. **配置修正**（主配置，先备份为 `openclaw.json.bak-cutover1112-20261201-114003`）：
+   - `plugins.entries.smart-memory.hooks.allowConversationAccess=true`、`plugins.entries.auto-learn.hooks.allowConversationAccess=true`（11.x 要求非内置插件显式授权才能用对话钩子）
+   - `mcp.servers.openspace.command` 改为绝对路径 `D:\Python314\Scripts\openspace-mcp.EXE`（11.x 不再按 PATH 解析裸命令名，报 `spawn openspace-mcp ENOENT`）
+   - 切换当天又补了 `wecom-openclaw-plugin` 的同一授权，5 个配置都加（§15.6 第 1 条）
+7. **启动器与 PATH**：`OpenClaw.ps1` 里 3 处 `node-v22.23.2` 换成 `node-v24.22.3`（`$NODE`、`$OPENCLAW_MJS`、版本探测）；注册表 HKCU `Path` 首项换成新运行时，类型保持 `ExpandString`，改前备份到 `D:\Kiro\_openclaw-upgrade-staging\user-path-backup-20261201-124449.txt`。
+8. **Bot Review 用新 Node 重新 `npm run build`**，替换 `.next`（旧构建备份在 staging 目录）。
+9. **启动 + 验证**：所有端口监听；微信、企业微信各发一条消息，回复正常；8899 / 8900 的 `/api/agents`、`/api/cron`、`/api/config`、`/api/agent-status`、`/api/stats-all` 都返回 200 且数据正确。
+
+### 15.6 切换后发现的问题与处理（2026-12-01）
+
+| # | 现象 | 根因 | 处理 |
+|---|---|---|---|
+| 1 | 5 个网关都报 `typed hook "before_prompt_build" blocked ... wecom-openclaw-plugin.hooks.allowConversationAccess=true` | 企业微信插件用这个钩子给企微会话注入"用 wecom-cli 工具、怎么发图片和模板卡片"的说明，11.x 默认拦截 | 5 个 `openclaw.json` 都加 `plugins.entries.wecom-openclaw-plugin.hooks.allowConversationAccess=true`（备份后缀 `.bak-wecomhook-20261201-140051`），重启生效 |
+| 2 | 子 agent 每次启动被杀掉重启，启动约 150 秒 | 启动器给子 agent 40 秒健康宽限，11.x 子 agent 在 5 个网关同时启动时要 45–75 秒才监听 | `OpenClaw.ps1`：进程退出才重启；仍在运行但未就绪的，150 秒后才替换；总等待 180 秒 |
+| 3 | 网页面板要等子 agent 全部就绪才启动 | 启动顺序 | 面板挪到"拉起子 agent 进程之后、等待健康检查之前"启动 |
+| 4 | 启动时 `models.list 11.7s AbortError` | 启动器的 `gateway call models.list` 预热只给 12 秒，此时网关还在加载插件；11.x 自己定时刷新模型目录 | 删除这段预热；主网关后的 20 秒缓冲保留，让主网关先加载完插件再起子 agent |
+| 5 | 主网关窗口刷屏 `File descriptor N closed but not opened in unmanaged mode` | Node 24 的 worker 线程关闭了不是自己打开的 fd 就会打这条，11.x 很频繁；只在控制台，不写日志，无功能影响 | 新增 `quiet-node-warnings.cjs`，只过滤这一条；启动器给网关进程设 `NODE_OPTIONS=--require=D:/Kiro/testopenclaw/quiet-node-warnings.cjs`（原有 `NODE_OPTIONS` 保留）。注意两点：① 必须走 `NODE_OPTIONS`，命令行上的 `--require` 到不了 OpenClaw 用 `execArgv: []` 创建的 worker；② `NODE_OPTIONS` 里反斜杠会被当转义，路径要写成正斜杠 |
+| 6 | 北森审批任务的个人微信报告发不出去：`[default] sendWeixinOutbound: account not configured` | 投递没写账号时，11.x 按 `bindings` 里的 `accountId: "default"` 传 `default`，微信插件只认真实账号 `dd325f3e7af3-im-bot`（插件里"没传账号就用唯一账号"的逻辑因为收到了 `default` 走不到） | `openclaw cron edit <id> --account dd325f3e7af3-im-bot`（北森 `de0c09ba`、已停用的保活任务 `b0e0cb5f`）。15:00 实测微信报告送达 |
+| 7 | 第 6 条修完后，北森任务内的企业微信"开始执行"通知失败：`Unknown account "dd325f3e7af3-im-bot" for channel wecom` | 11.x 把任务的投递账号套用到任务里所有 `message` 调用（工具调用记录里模型没传 accountId），这个账号在企业微信不存在 | **用户决定暂不处理**，当前状态：微信报告正常、企微过程通知缺失（两次都失败时的企微异常通知也会发不出）。可选方案：A. 投递账号改回不设 + 改微信插件 `dist/src/channel.js`，收到 `default` 且没有同名账号时改用唯一账号（全局生效，插件升级后要重打）；B. 投递账号保持，提示词里企微通知显式传 `accountId="default"`，并删掉"禁止传 accountId"那条（只修这一个任务）。根本做法是遵守项目规则第 7 条：任务内不调 `message` |
+
+**判定为无害、不用处理的日志**（避免下次重复排查）：
+
+- `previous Gateway run ended unexpectedly`：启动器关闭时用 `taskkill /F`，网关来不及写正常退出记录。
+- `Agent X resume deferred: agent database unavailable (agent-database-inspection-pending)`、`memory-core: dreaming startup reconciliation failed`、`Could not save the discovered model catalog: AgentDatabaseAdmissionError`：都出在 agent 数据库完成启动自检之前，随后自动恢复。
+- `Gateway auth mode=none explicitly configured`：子 agent 只监听回环地址，是设计如此。
+- `Loading managed hook code into the gateway process`、`Older local CLI/SDK versions can bypass...`：提示性。
+- Control UI 打开时 `talk.catalog ... warming`、`sessions.github.options timed out`、各接口 2–7 秒：页面首次加载时网关还在预热。
+- `doctor` 报 9 条 `Transcript file is missing`：迁移前就丢了的旧 transcript。
+- `[tools] read failed: ...memory\2026-12-01.md`：agent 自己去读当天还没生成的日记文件。
+
+**其他注意事项**（沙箱阶段发现）：
+
+- `openclaw skills` 在多 agent 下必须带 `--agent <id>`；调用它的脚本（如 `skill-analyzer.py`）要补参数。
+- 11.x 自带约 15 个内置 / custodian skill 默认启用，主 agent 一次对话输入约 51.6k tokens，可在 `skills.entries` 里关掉不用的。
+- `python-debugpy` skill 不可用：它要求 `python3`，本机的 `python3` 是 WindowsApps 占位程序。
+- 企业微信插件 2026.10.30 把技能名 `wecom-*` 改成了 `wecomcli-*`，提示词或规则里引用旧名的要同步。
+- 内存：5 个网关合计约 5.9 GB（主网关约 1.5 GB，每个子 agent 约 1.1 GB），机器 15.7 GB 内存只剩约 1.2 GB 可用。这是子 agent 启动要 45 秒以上的根本原因。再要提速只能减负，比如关掉子 agent 用不到的插件（memory-core 的 dreaming 等），属于功能调整，未做。
+- 早已存在、与本次升级无关：Bot Review 的 agent-activity 读 `cron/jobs.json`，该文件 7.x 起就不在了，cron 卡片自 8 月起为空。
+
+### 15.7 启动性能基准（2026.11.12）
+
+| 指标 | 修正前（12-01 13:03） | 修正后（12-01 14:31） |
+|---|---|---|
+| 启动器总耗时（`All services running!`） | 约 150 秒 | **84.3 秒** |
+| [1/4] 配置校验 + 清理 | 约 8 秒 | 3.95 秒 |
+| [2/4] Kiro Gateway | 约 4 秒 | 5.78 秒（含 token 刷新） |
+| [3/4] 主网关 + 子 agent + 面板 | — | 71.69 秒 |
+| 主网关 `http server listening` | 32 秒 | 23.9 秒 |
+| 主网关 `plugins.runtime-post-bind` | 22.4 秒 | 17.4 秒（微信插件 13.9 秒、企微插件 15.5 秒，并行） |
+| 子 agent 就绪 | 3/4 被重启一次，最长 72 秒 | 每个只启动 1 次，47–52 秒 |
+
+`openclaw config validate` 热态约 4 秒；`gateway call models.list` 在插件加载完以后约 1.8 秒。
+
+### 15.8 回滚到 2026.7.1-2
+
+迁移不可逆，**回滚必须恢复快照**，只换运行时目录是不够的。
+
+1. 关闭启动器，确认所有端口空闲、没有 node 网关进程。
+2. 把当前 5 个配置目录（`~\.openclaw`、`~\.openclaw-writer/-coder/-infoer/-imager`）改名留存，再用 `robocopy` 从 `~\.openclaw\backups\pre-cutover-1112-20261201-111710\<目录名>` 恢复（快照不含各目录的 `backups` 子目录，恢复后把留存目录里的 `backups` 移回去）。可用快照里的 `SHA256SUMS.txt` 校验。
+3. `OpenClaw.ps1` 里 3 处 `node-v24.22.3` 改回 `node-v22.23.2`。
+4. 注册表 HKCU `Path` 按 `user-path-backup-20261201-124449.txt` 恢复（保持 `ExpandString`）。
+5. 定制代码**不用回退**：主仓库和 Bot Review 的兼容层两种结构都支持，当前 Bot Review 构建在 7.1-2 下也能用。
+6. `quiet-node-warnings.cjs` 在 Node 22 下无害，可以保留。
+7. 启动后按 §11.8 做两个渠道的端到端测试。
+
+### 15.9 本次产物去留（2026-12-01）
+
+| 产物 | 处理 |
+|---|---|
+| `node-v22.23.2-win-x64`（7.1-2 运行时） | **保留**，回滚点 |
+| `~\.openclaw\backups\pre-cutover-1112-20261201-111710` | **保留**，回滚用快照 |
+| `~\.openclaw\backups\pre-upgrade-1112-20261130-153452` | 保留（沙箱开工前的快照），稳定后可删 |
+| `~\.openclaw\gateway.cmd.stale-v2026.5.7` | 保留（回滚快照里本来就有原文件），稳定后可删 |
+| 各 `openclaw.json.bak-cutover1112-*`、`*.bak-wecomhook-*`、`dashboard-server.cjs.bak-compat1112-*` | 保留 |
+| `D:\Kiro\_openclaw-upgrade-staging\` 下的 Bot Review 构建备份、`user-path-backup-*.txt` | 保留 |
+| 沙箱数据 `C:\Users\zhuyulin\.ocsbx1112\`、沙箱运行时 `staging\rt1112\`、staging 下的过程日志、仓库内临时脚本目录 `_cut\` | 已删除（沙箱报告的内容已并入本节） |
+| `node-v22.22.1-win-x64`（2026.3.13 时期）、`staging\snapshot-openclaw-20260805-110440`（5.7→7.1 时的快照） | 早于本次升级，未动 |
+
+代码备份：主仓库 `upgrade/openclaw-1112` 推送到 GitHub（`github`）和本地 GitLab（`origin`）；Bot Review 没有自己的备份仓库（它的 `origin` 是上游作者，**禁止推送**），所以把它的 `main` 和 `upgrade-openclaw-1112` 以 `backup/bot-review-*` 分支名推到主仓库的两个远端，保证主仓库里记录的 Bot Review 提交在远端能找到。
+
+### 15.10 下次升级的检查清单（从 2026.11.12 出发）
+
+1. **查事实**：npm dist-tags、目标版本 `engines.node`、release notes 里的 Breaking 项；两个渠道插件最新版的 peer 范围。Node 换大版本时，按 §11.2① / §15.5 第 3、7 步的做法换运行时目录和 PATH。
+2. **独立运行时目录**：新版本装在 staging 下的新目录，**绝不在生产运行时里原地 `npm i -g`**。
+3. **沙箱**：复制 5 个配置目录，放在 `~\.openclaw*` 之外（如 `~\.ocsbx<版本>`）；用 junction + `OPENCLAW_HOME` / `OPENCLAW_STATE_DIR` / `OPENCLAW_CONFIG_PATH` 隔离（§13.2），加 `OPENCLAW_SKIP_CRON=1`、`OPENCLAW_SKIP_CHANNELS=1`、`OPENCLAW_NO_AUTO_UPDATE=1`，换一组端口；按 §11.6 重写配置里指向生产的绝对路径。拆 junction 只能用 `rmdir`。
+4. **快照**：按 §15.5 第 2 步（robocopy `/XJ` + SQLite 在线 backup + `integrity_check` + SHA256）。
+5. **阻断项**：`~\.openclaw` 根目录下的旧服务标记（`gateway.cmd` 等）；`doctor --fix` 前后各导出一份 `openclaw.json` 做 diff，核对被删的键里有没有自定义值。
+6. **定制层**：grep 所有直接读配置结构（`agents.entries` / `agents.list`、`modelPolicy`）和存储（SQLite 表名、列名）的地方；只改兼容层（`openclaw_compat.py`、`Get-AgentList`、`lib/openclaw-compat.ts`、`_agentList`），保持新旧版本都能跑。cron 和投递队列只通过 CLI 改。
+7. **插件**：日志里搜 `typed hook ... blocked`，需要的插件加 `hooks.allowConversationAccess`；MCP 命令用绝对路径；复查 §15.6 第 6、7 条的微信 `default` 账号问题是否已被新版本或新插件修掉。
+8. **启动器**：实测新版本各网关的监听耗时，相应调整 `OpenClaw.ps1` 里的 `$subAgentStuckSec` / `$subAgentDeadline`；看 FD 警告是否还在，不在了就可以去掉 `NODE_OPTIONS` 预加载。
+9. **Bot Review**：用新 Node 重新 `npm run build`，先备份旧 `.next`。
+10. **验收**：两个渠道端到端收发；手动触发一次 cron 并确认投递；8899 / 8900 的接口逐个核对；启动日志里的 WARN / ERROR 对照本节"无害清单"逐条过一遍。
+11. **收尾**：保留旧运行时和切换前快照，直到新版本稳定运行一段时间；沙箱和过程文件当天清理，有用的结论写进本指南新的一章。
+
+*升级记录：2026-11-30 沙箱验证通过；2026-12-01 切换生产并完成切换后修正。北森任务企微通知问题（§15.6 第 7 条）按用户决定暂缓处理。*

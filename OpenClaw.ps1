@@ -4,12 +4,18 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $host.UI.RawUI.WindowTitle = "OpenClaw Launcher"
 
-$NODE = "D:\Kiro\testopenclaw\node-v22.23.2-win-x64\node.exe"
-$OPENCLAW_MJS = "D:\Kiro\testopenclaw\node-v22.23.2-win-x64\node_modules\openclaw\openclaw.mjs"
+$NODE = "D:\Kiro\testopenclaw\node-v24.22.3-win-x64\node.exe"
+$OPENCLAW_MJS = "D:\Kiro\testopenclaw\node-v24.22.3-win-x64\node_modules\openclaw\openclaw.mjs"
 # openclaw 包目录（供 Bot Review 扫描内置 skill 用，避免技能页只显示自定义 skill）
 $OPENCLAW_PKG_DIR = Split-Path $OPENCLAW_MJS -Parent
 $WORKDIR = "D:\Kiro\testopenclaw"
 $OPENCLAW_CONFIG = "C:\Users\zhuyulin\.openclaw\openclaw.json"
+# Preload for gateway processes that drops only Node 24's worker-thread
+# "File descriptor N closed but not opened in unmanaged mode" console flood
+# (see quiet-node-warnings.cjs). It must go through NODE_OPTIONS: OpenClaw
+# starts its workers with execArgv: [], so a --require on the command line
+# never reaches them. NODE_OPTIONS treats backslashes as escapes -> use '/'.
+$QUIET_WARNINGS_PRELOAD = Join-Path $WORKDIR "quiet-node-warnings.cjs"
 
 # External web server projects (single source of truth: webservers.json)
 # Both this launcher and the Multi-Agent dashboard read this file. Add projects there, no code change.
@@ -332,11 +338,26 @@ function Wait-ForOpenClawReady($profile = "", $timeoutSec = 60, $requireChannels
     return $false
 }
 
+function Get-GatewayNodeOptions {
+    # Existing NODE_OPTIONS (if any) plus the warning-filter preload. A missing
+    # preload file just means no filtering; the gateway starts either way.
+    $base = [string]$env:NODE_OPTIONS
+    if (-not (Test-Path $QUIET_WARNINGS_PRELOAD)) { return $base }
+    $opt = "--require=" + ($QUIET_WARNINGS_PRELOAD -replace '\\', '/')
+    if ($base.Contains($opt)) { return $base }
+    return ("$base $opt").Trim()
+}
+
 function Start-MainGateway {
     # Start node.exe itself in its own visible console. Do not use a cmd.exe
     # wrapper: the watchdog must retain the actual Gateway process PID.
+    # UseShellExecute=$true cannot take per-process env, so the variables are
+    # set on the launcher for the Start() call and restored right after.
     $previousDisableBonjour = $env:OPENCLAW_DISABLE_BONJOUR
+    $previousNodeOptions = $env:NODE_OPTIONS
     $env:OPENCLAW_DISABLE_BONJOUR = "1"
+    $gatewayNodeOptions = Get-GatewayNodeOptions
+    if ($gatewayNodeOptions) { $env:NODE_OPTIONS = $gatewayNodeOptions }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $NODE
@@ -351,6 +372,11 @@ function Start-MainGateway {
         } else {
             $env:OPENCLAW_DISABLE_BONJOUR = $previousDisableBonjour
         }
+        if ($null -eq $previousNodeOptions) {
+            Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+        } else {
+            $env:NODE_OPTIONS = $previousNodeOptions
+        }
     }
 }
 
@@ -364,6 +390,8 @@ function Start-SubAgentGateway($agent, [switch]$Background) {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.EnvironmentVariables["OPENCLAW_DISABLE_BONJOUR"] = "1"
+    $gatewayNodeOptions = Get-GatewayNodeOptions
+    if ($gatewayNodeOptions) { $psi.EnvironmentVariables["NODE_OPTIONS"] = $gatewayNodeOptions }
     $process = [System.Diagnostics.Process]::Start($psi)
 
     # Spread only initial profile starts. The dynamic agent list remains the
@@ -643,7 +671,7 @@ $npmPkgJson = (Join-Path (Split-Path $NODE -Parent) "node_modules\npm\package.js
 $npmVer = Get-CommandOutputOrFallback -FilePath $NODE -CommandArgs @("-e", "try{console.log(require('$npmPkgJson').version)}catch(e){console.log('N/A')}")
 $pythonVer = (Get-CommandOutputOrFallback -FilePath "python" -CommandArgs @("-V") -IncludeStdErr) -replace '^Python\s+', ''
 $nextVer = Get-CommandOutputOrFallback -FilePath $NODE -CommandArgs @("-e", "console.log(require('D:/Kiro/testopenclaw/OpenClaw-bot-review/node_modules/next/package.json').version)")
-$openclawVer = Get-CommandOutputOrFallback -FilePath $NODE -CommandArgs @("-e", "console.log(require('D:/Kiro/testopenclaw/node-v22.23.2-win-x64/node_modules/openclaw/package.json').version)")
+$openclawVer = Get-CommandOutputOrFallback -FilePath $NODE -CommandArgs @("-e", "console.log(require('D:/Kiro/testopenclaw/node-v24.22.3-win-x64/node_modules/openclaw/package.json').version)")
 $global:LASTEXITCODE = 0
 
 Write-Host ""
@@ -830,36 +858,19 @@ if ($mainPortReady) {
     }
 }
 if ($script:mainReady) {
-    # Prime the Gateway's model registry while the existing 20-second stability
-    # window is already in progress. The CLI resolves its authentication from the
-    # dynamic main configuration; no agent, model, or port list is hard-coded.
-    $modelPrewarmJob = $null
-    try {
-        $modelPrewarmJob = Start-Job -ScriptBlock {
-            param($nodeExe, $openclawMjs)
-            try {
-                & $nodeExe $openclawMjs gateway call models.list --json --timeout 12000 2>$null | Out-Null
-            } catch {}
-        } -ArgumentList $NODE, $OPENCLAW_MJS
-    } catch {}
-
-    # The HTTP /health probe above already confirmed the gateway is live; avoid
-    # another ~15-30s cold-start CLI call just to produce a status label.
+    # No `gateway call models.list` prewarm any more: OpenClaw 11.x refreshes its
+    # model catalog on its own scheduler, and during this window the gateway is
+    # still loading plugins, so the 12s-bounded call always aborted (logged as
+    # models.list UNAVAILABLE AbortError) while adding CPU load to the boot.
+    # The 20s window stays: it lets the main gateway finish plugin loading
+    # (plugins.runtime-post-bind ~22s) before the sub-agents compete for CPU.
     $channelStatus = "Main Gateway ready"
     $stabilizeDeadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $stabilizeDeadline) {
         $remaining = [math]::Ceiling(($stabilizeDeadline - (Get-Date)).TotalSeconds)
         $percent = 50 + [math]::Floor(((20 - $remaining) / 20) * 10)
-        $prewarmStatus = if ($modelPrewarmJob -and $modelPrewarmJob.State -eq "Running") { "model catalog warming" } else { "model catalog warmed" }
-        Show-LaunchProgress $percent "$channelStatus; $prewarmStatus; stabilizing (${remaining}s)..."
+        Show-LaunchProgress $percent "$channelStatus; stabilizing (${remaining}s)..."
         Start-Sleep -Milliseconds 500
-    }
-
-    # The warm-up is bounded to 12 seconds. Do not wait beyond the existing
-    # stability period or leave completed PowerShell jobs in the launcher.
-    if ($modelPrewarmJob -and $modelPrewarmJob.State -in @("Completed", "Failed", "Stopped")) {
-        Receive-Job $modelPrewarmJob -ErrorAction SilentlyContinue | Out-Null
-        Remove-Job $modelPrewarmJob -Force -ErrorAction SilentlyContinue
     }
 } else {
     Show-LaunchProgress 60 "Main Gateway readiness timed out..."
@@ -902,55 +913,6 @@ foreach ($agent in $subAgents) {
     $pendingSubAgentIds[$agent.id] = $true
 }
 
-# P3: give sub-agents more room under concurrent cold-start load, and re-launch
-# any that crashed, never started, or stayed unhealthy past the grace window
-# (bounded retries). This startup-phase recovery is intentionally separate from
-# the runtime watchdog, which stays observe-only.
-$subAgentMaxRetries = 2
-$subAgentRetryGraceSec = 40
-$subAgentDeadline = (Get-Date).AddSeconds(90)
-while ($pendingSubAgentIds.Count -gt 0 -and (Get-Date) -lt $subAgentDeadline) {
-    foreach ($agent in $subAgents) {
-        if (-not $pendingSubAgentIds.ContainsKey($agent.id)) { continue }
-        $state = $script:subAgentStates[$agent.id]
-        if ($state.Process -and (Test-SubAgentHealth $state.Port)) {
-            $state.WasDown = $false
-            $pendingSubAgentIds.Remove($agent.id)
-            $readyCount = $subAgentTotal - $pendingSubAgentIds.Count
-            $percent = 65 + [math]::Floor(($readyCount / [math]::Max(1, $subAgentTotal)) * 20)
-            Show-LaunchProgress $percent "$($agent.id) ready ($readyCount/$subAgentTotal)..."
-            continue
-        }
-        # Re-launch when the process never started, crashed, or has been unhealthy
-        # past the grace window — as long as retries remain.
-        $processDown = (-not $state.Process) -or $state.Process.HasExited
-        $stuckTooLong = ((Get-Date) - $state.LastRestart).TotalSeconds -ge $subAgentRetryGraceSec
-        if (($processDown -or $stuckTooLong) -and $state.RetryCount -lt $subAgentMaxRetries) {
-            if ($state.Process) { Stop-SubAgentProcessTree $state.Process | Out-Null }
-            try {
-                $newProc = Start-SubAgentGateway $agent -Background
-                if ($newProc) {
-                    $state.Process = $newProc
-                    $script:subCmdProcs += $newProc
-                }
-            } catch {}
-            $state.RetryCount++
-            $state.LastRestart = (Get-Date)
-            Show-LaunchProgress 66 "Retrying $($agent.id) ($($state.RetryCount)/$subAgentMaxRetries)..."
-        }
-    }
-    if ($pendingSubAgentIds.Count -gt 0) {
-        $readyCount = $subAgentTotal - $pendingSubAgentIds.Count
-        Show-LaunchProgress (65 + [math]::Floor(($readyCount / [math]::Max(1, $subAgentTotal)) * 20)) "Waiting for sub-agent health ($readyCount/$subAgentTotal)..."
-        Start-Sleep -Milliseconds 500
-    }
-}
-foreach ($agent in $subAgents) {
-    if ($pendingSubAgentIds.ContainsKey($agent.id)) {
-        Show-LaunchProgress 85 "$($agent.id) did not report ready..."
-    }
-}
-
 # Multi-Agent dashboard (8899) and Bot Review (8900) are NOT started here anymore.
 # They live in webservers.json like every other web project, so they get started by
 # the single loop below. Starting them here as well produced two instances on 8900:
@@ -964,6 +926,9 @@ foreach ($agent in $subAgents) {
 # runtime-dependent paths are not frozen into the config (OPENCLAW_PACKAGE_DIR
 # changes on every runtime upgrade). dashboard-server.cjs expands the same
 # placeholders, so restarting a service from the panel keeps its env intact.
+# Started right after the sub-agent processes are spawned and BEFORE waiting for
+# their health: the panels do not need the sub-agents to be ready (they show
+# them as offline until they are), so they no longer sit idle behind that wait.
 $script:webProcs = @()
 $wsPlaceholders = @{
     'OPENCLAW_HOME'        = "$env:USERPROFILE\.openclaw"
@@ -972,7 +937,7 @@ $wsPlaceholders = @{
     'NODE_EXE'             = $NODE
 }
 foreach ($ws in $script:webServers) {
-    Show-LaunchProgress 88 "Starting $($ws.name)..."
+    Show-LaunchProgress 63 "Starting $($ws.name)..."
     try {
         # 防御：启动前释放该端口，避免上次未正常关闭导致的残留占用
         $wsLines = cmd /c "netstat -ano 2>nul"
@@ -999,6 +964,58 @@ foreach ($ws in $script:webServers) {
         }
         $script:webProcs += [System.Diagnostics.Process]::Start($psiWs)
     } catch {}
+}
+
+# P3: give sub-agents more room under concurrent cold-start load, and re-launch
+# any that crashed or never started (bounded retries). This startup-phase
+# recovery is intentionally separate from the runtime watchdog (observe-only).
+# OpenClaw 11.x sub-agents need 45-75s to start listening while all profiles
+# boot together. The old 40s "unhealthy" grace killed and relaunched three of
+# four healthy-but-booting sub-agents on every start, which roughly doubled
+# their boot time. A live process is now only replaced after 150s.
+$subAgentMaxRetries = 2
+$subAgentStuckSec = 150
+$subAgentDeadline = (Get-Date).AddSeconds(180)
+while ($pendingSubAgentIds.Count -gt 0 -and (Get-Date) -lt $subAgentDeadline) {
+    foreach ($agent in $subAgents) {
+        if (-not $pendingSubAgentIds.ContainsKey($agent.id)) { continue }
+        $state = $script:subAgentStates[$agent.id]
+        if ($state.Process -and (Test-SubAgentHealth $state.Port)) {
+            $state.WasDown = $false
+            $pendingSubAgentIds.Remove($agent.id)
+            $readyCount = $subAgentTotal - $pendingSubAgentIds.Count
+            $percent = 65 + [math]::Floor(($readyCount / [math]::Max(1, $subAgentTotal)) * 20)
+            Show-LaunchProgress $percent "$($agent.id) ready ($readyCount/$subAgentTotal)..."
+            continue
+        }
+        # Re-launch when the process never started or crashed, or is still not
+        # healthy after $subAgentStuckSec — as long as retries remain.
+        $processDown = (-not $state.Process) -or $state.Process.HasExited
+        $stuckTooLong = ((Get-Date) - $state.LastRestart).TotalSeconds -ge $subAgentStuckSec
+        if (($processDown -or $stuckTooLong) -and $state.RetryCount -lt $subAgentMaxRetries) {
+            if ($state.Process) { Stop-SubAgentProcessTree $state.Process | Out-Null }
+            try {
+                $newProc = Start-SubAgentGateway $agent -Background
+                if ($newProc) {
+                    $state.Process = $newProc
+                    $script:subCmdProcs += $newProc
+                }
+            } catch {}
+            $state.RetryCount++
+            $state.LastRestart = (Get-Date)
+            Show-LaunchProgress 66 "Retrying $($agent.id) ($($state.RetryCount)/$subAgentMaxRetries)..."
+        }
+    }
+    if ($pendingSubAgentIds.Count -gt 0) {
+        $readyCount = $subAgentTotal - $pendingSubAgentIds.Count
+        Show-LaunchProgress (65 + [math]::Floor(($readyCount / [math]::Max(1, $subAgentTotal)) * 20)) "Waiting for sub-agent health ($readyCount/$subAgentTotal)..."
+        Start-Sleep -Milliseconds 500
+    }
+}
+foreach ($agent in $subAgents) {
+    if ($pendingSubAgentIds.ContainsKey($agent.id)) {
+        Show-LaunchProgress 85 "$($agent.id) did not report ready..."
+    }
 }
 
 $launchReadinessFailures = (-not $script:mainReady) -or @(

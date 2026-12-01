@@ -60,6 +60,7 @@ yarn.lock
 # node.exe); a wildcard here would be misleading about their status.
 # When a new runtime is introduced, add it here as its own line.
 node-v22.23.2-win-x64/
+node-v24.22.3-win-x64/
 
 # Timestamped backup files. The generic *.bak rule above misses these because the
 # timestamp/suffix comes AFTER .bak (e.g. refresh_token.py.bak-clienthash-20260811-0900).
