@@ -99,11 +99,18 @@ const port = agent.port || 18789;
 // 从配置文件读取名称
 const name = agent.name || agent.id;
 
-// 动态遍历所有 agent
-config.agents.list.forEach(agent => {
-  // 处理每个 agent
+// 动态遍历所有 agent：一律用兼容层，不要直接读 agents.list / agents.entries
+import { getAgentList } from "@/lib/openclaw-compat";
+getAgentList(config).forEach(agent => {
+  // 处理每个 agent（每项都带 id，11.x 的 entries 也已补上）
 });
 ```
+
+> **配置结构随 OpenClaw 版本不同**：2026.8 起（当前生产 2026.11.12）agent 在 `agents.entries`
+> （以 agentId 为 key 的对象），2026.7.x 及以前在 `agents.list`（数组）。会话在 11.x 存进每个
+> agent 的 `openclaw-agent.sqlite`（含冷归档库），7.x 是 `sessions.json` + `*.jsonl`。
+> `lib/openclaw-compat.ts` 同时支持两种结构（`getAgentList`、`getAgentEntry`、`readSessionIndex`、
+> `listTranscriptSources`、`readTranscript` 等），SQLite 只读打开。新代码必须走这一层，回滚到旧版本时才不会坏。
 
 ### ❌ 错误做法
 
@@ -129,7 +136,7 @@ if (agents.length === 5) { ... }
 
 ### 2. Agent 列表硬编码
 **问题**：假设固定的 agent 列表
-**解决**：动态读取 `agents.list`
+**解决**：通过 `getAgentList(config)` 动态读取（兼容 `agents.entries` / `agents.list`）
 
 ### 3. Agent 名称硬编码
 **问题**：在 UI 中硬编码显示名称
@@ -142,6 +149,27 @@ if (agents.length === 5) { ... }
 ## 添加新 Agent
 
 ### 步骤 1：修改 openclaw.json
+
+OpenClaw 2026.8 及以后（当前生产 2026.11.12），写在 `agents.entries`，key 就是 agent id：
+
+```json
+{
+  "agents": {
+    "entries": {
+      "new-agent": {
+        "name": "新 Agent",
+        "workspace": "C:\\Users\\...\\workspaces\\new-agent",
+        "model": "kiro-gw/claude-sonnet-4.6",
+        "identity": { "emoji": "🆕" }
+      }
+    }
+  }
+}
+```
+
+子 agent 的监听端口在各自 profile 配置 `~\.openclaw-<profile>\openclaw.json` 的 `gateway.port`。
+
+OpenClaw 2026.7.x 及以前的写法（`agents.list` 数组）：
 
 ```json
 {
@@ -184,7 +212,7 @@ mkdir C:\Users\<username>\.openclaw\workspaces\new-agent
 ## Sub-Agent 和 Spawn Sub-Agent
 
 ### Sub-Agent
-- 在 `openclaw.json` 的 `agents.list` 中定义
+- 在 `openclaw.json` 的 `agents.entries`（11.x）/ `agents.list`（7.x）中定义
 - 有独立的端口和配置
 - 可以被其他 agent 调用
 
@@ -195,8 +223,8 @@ mkdir C:\Users\<username>\.openclaw\workspaces\new-agent
 
 ### 处理方式
 ```typescript
-// 读取所有配置的 agent（包括 main 和 sub-agent）
-const agents = config.agents.list;
+// 读取所有配置的 agent（包括 main 和 sub-agent），兼容 entries / list
+const agents = getAgentList(config);
 
 // 检测 spawn sub-agent（从活动日志）
 const spawnedAgents = detectSpawnedAgents(activityLogs);
@@ -208,7 +236,7 @@ const allAgents = [...agents, ...spawnedAgents];
 ## 文件编码规范
 
 ### 重要提示
-修改 `dashboard-server.js` 和 `dashboard.html` 时：
+修改 `dashboard-server.cjs` 和 `dashboard.html` 时：
 - **必须使用 Python** 读写，保持 UTF-8 无 BOM 编码
 - **禁止使用 PowerShell** 的 `Get-Content` + `Set-Content`，会导致中文乱码
 
@@ -255,7 +283,7 @@ with open(file_path, 'w', encoding='utf-8') as f:
 3. 重启 OpenClaw 服务
 
 ### 新 Agent 未显示
-1. 检查 `openclaw.json` 的 `agents.list` 中是否添加了新 agent
+1. 检查 `openclaw.json` 的 `agents.entries`（11.x）/ `agents.list`（7.x）中是否添加了新 agent
 2. 检查 JSON 格式是否正确（使用 JSON 验证工具）
 3. 重启 OpenClaw 服务
 4. 刷新 Bot Review 页面
